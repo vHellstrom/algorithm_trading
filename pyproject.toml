@@ -22,3 +22,5 @@ packages = ["algo", "algo.strategies", "core", "core.prices"]
 testpaths = ["tests"]
 markers = ["network: fetches live data from Yahoo (skipped by default)"]
 addopts = "-m 'not network'"
+# pandas 2.3 on NumPy 2.5 warns from inside its own resample code; not ours to fix.
+filterwarnings = ["ignore:The 'generic' unit for NumPy timedelta:DeprecationWarning"]

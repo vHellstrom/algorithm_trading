@@ -6,7 +6,14 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from algo.optimize import cost_penalty, ledoit_wolf_cov, max_sharpe, momentum_mu
+from algo.optimize import (
+    PERIODS_PER_YEAR,
+    cost_penalty,
+    estimation_returns,
+    ledoit_wolf_cov,
+    max_sharpe,
+    momentum_mu,
+)
 
 
 @dataclass
@@ -25,6 +32,7 @@ class MaxSharpe:
     """
 
     lookback: int = 252
+    return_freq: str = "daily"   # "weekly" for a universe that spans time zones (see optimize.estimation_returns)
     max_weight: float = 0.25
     trading_cost: float = 0.001
     holding_days: float = 1
@@ -42,7 +50,8 @@ class MaxSharpe:
 
     def target_weights(self, history: pd.DataFrame, current: pd.Series) -> pd.Series:
         returns = history.iloc[-(self.lookback + 1):].pct_change().iloc[1:]
-        cov = ledoit_wolf_cov(returns)
+        cov = ledoit_wolf_cov(estimation_returns(history, self.lookback, self.return_freq),
+                              periods_per_year=PERIODS_PER_YEAR[self.return_freq])
         mu = momentum_mu(returns, skip_days=self.mu_skip_days, shrinkage=self.mu_shrinkage)
         prev = current if current.sum() > 0 else None
         return max_sharpe(mu, cov, prev=prev, max_weight=self.max_weight,

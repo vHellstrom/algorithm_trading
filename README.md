@@ -116,7 +116,23 @@ it depends on the return estimate, which is the noisiest input in the whole mode
 | `configs/min_variance_us10.yaml` | 10 mega caps picked by hand | Some: picked in 2026 from names known to have stayed large |
 | `configs/top30_2014.yaml` | The 30 largest S&P 500 companies by market cap on 31 Dec 2014, fixed for the whole test | Little: the list is a rule applied on the start date, with sources in the file |
 
-Run the second with `python -m algo run configs/top30_2014.yaml`.
+| `configs/nordic_us_2014.yaml` | The largest Nordic companies (about USD 20 B and up) plus the US top 30, end of 2014, valued in SEK | Little, but four Nordic market caps are not sourced (see the file) |
+
+Run them with `python -m algo run configs/<name>.yaml`.
+
+### Nordic and US in SEK
+
+- **Currency.** `base_currency: SEK` converts every price with Yahoo's daily `XXXSEK=X` rate
+  (the same store finance_hub uses), so a US stock's return includes the USD/SEK move, as it
+  does for a Swedish investor. The last known rate stands on a day without one.
+- **Calendars.** The panel uses every day any market traded; a stock on a local holiday keeps
+  its last price (up to 5 days). A ticker whose history starts more than 10 days after the
+  start date is refused, so a renamed ticker can't silently shorten the test.
+- **Closing times.** Stockholm closes at 17:30 CET, New York at 22:00, so daily returns understate
+  how the markets move together. `return_freq: weekly` estimates the covariance from Friday-to-Friday
+  returns (the expected returns of max Sharpe still use daily data: a lag doesn't bias a mean).
+- **Costs.** `fx_fee_bps` is added to `cost_bps` on every buy and sell of a non-SEK stock. The
+  optimizers' turnover penalty uses the average cost across the universe.
 
 **Exits.** A ticker whose prices stop before the end (delisted, acquired) is sold at its
 last price on the next day and dropped from what the strategy sees. Keeping leavers in the

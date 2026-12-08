@@ -1,0 +1,85 @@
+# The largest Nordic companies and the 30 largest S&P 500 companies at the end of 2014,
+# held fixed, valued in SEK. See README "Nordic and US in SEK".
+#
+# Nordic selection: companies with a market cap of at least about USD 20 B on 31 Dec 2014,
+# from companiesmarketcap.com's yearly market-cap tables (https://companiesmarketcap.com/<company>/marketcap/,
+# end-of-2014 row, read 2026-12-08). The most liquid share class is held.
+# Four large names show figures there that count only one share class (SEB $3.0B,
+# Handelsbanken $3.2B, Investor $3.0B, Maersk $5.8B, all far below their real size); they are
+# included as clearly above the threshold, but their 2014 market caps are NOT sourced (marked "approx").
+# US selection and sources: see top30_2014.yaml.
+name: nordic_us_2014
+start: "2013-01-02"      # two years of history before trading starts in Jan 2015 (504-day look-back)
+end: null
+base_currency: SEK       # every price converted with Yahoo's daily XXXSEK=X rate
+universe: [
+  # Nordic, USD B at end of 2014
+  NOVO-B.CO,    # 112.6  Novo Nordisk (DKK)
+  HM-B.ST,      #  69.5  H&M
+  EQNR.OL,      #  56.3  Statoil, now Equinor (NOK)
+  NDA-SE.ST,    #  47.1  Nordea (moved to Helsinki in 2018: check the Yahoo history goes back to 2013)
+  ERIC-B.ST,    #  39.2  Ericsson
+  ATCO-A.ST,    #  33.4  Atlas Copco
+  TEL.OL,       #  31.9  Telenor (NOK)
+  NOKIA.HE,     #  29.9  Nokia (EUR)
+  TELIA.ST,     #  28.2  TeliaSonera, now Telia
+  SWED-A.ST,    #  27.8  Swedbank
+  DANSKE.CO,    #  27.3  Danske Bank (DKK)
+  SAMPO.HE,     #  26.4  Sampo (EUR)
+  DNB.OL,       #  24.3  DNB (NOK)
+  KNEBV.HE,     #  23.6  Kone (EUR)
+  VOLV-B.ST,    #  22.2  Volvo
+  SEB-A.ST,     # approx SEB
+  SHB-A.ST,     # approx Handelsbanken
+  INVE-B.ST,    # approx Investor
+  MAERSK-B.CO,  # approx A.P. Moller-Maersk (DKK)
+  # US (USD), from top30_2014.yaml
+  AAPL, XOM, MSFT, BRK-B, GOOGL, JNJ, WFC, WMT, GE, PG,
+  JPM, META, CVX, ORCL, PFE, VZ, BAC, KO, INTC, T,
+  C, V, MRK, DIS, IBM, CMCSA, AMZN, CSCO, GILD, PEP,
+]
+
+# Weekly returns for the covariance: Stockholm closes 4.5 hours before New York, so daily
+# returns understate the cross-market correlation. Two years gives about 104 weekly returns.
+strategies:
+  - type: min_variance
+    lookback: 504
+    return_freq: weekly
+    max_weight: 0.10
+    holding_days: 252      # the walk-forward pick for top30_2014
+  - type: max_sharpe
+    lookback: 504
+    return_freq: weekly
+    max_weight: 0.10
+    holding_days: 1
+    mu_skip_days: 21
+    mu_shrinkage: 0.5
+  - type: risk_parity
+    lookback: 504
+    return_freq: weekly
+
+benchmarks:
+  - type: equal_weight
+    rebalance_days: 21
+  - type: buy_and_hold
+    ticker: SPY            # in SEK, so it carries the USD/SEK move like the US stocks do
+
+engine:
+  initial_capital: 100000  # SEK
+  cost_bps: 10             # commission, per side
+  fx_fee_bps: 25           # currency exchange fee on every buy and sell of a non-SEK stock. Set your broker's
+  band: 0.01
+  decide_every: 1
+
+tuning:
+  start: "2013-01-02"      # Facebook listed in May 2012, so the data can't start earlier
+  first_test_year: 2018
+  grids:
+    min_variance:
+      lookback: [252, 504]
+      holding_days: [63, 252]
+    max_sharpe:
+      lookback: [252, 504]
+      holding_days: [1, 5]
+    risk_parity:
+      lookback: [252, 504]

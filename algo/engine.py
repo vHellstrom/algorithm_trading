@@ -31,6 +31,7 @@ from algo.strategies import Strategy
 class EngineConfig:
     initial_capital: float = 100_000.0
     cost_bps: float = 10.0         # per side, on traded value (0.1 %)
+    cost_bps_by_ticker: dict[str, float] | None = None  # overrides cost_bps per ticker (e.g. + currency fee)
     band: float = 0.01             # no-trade band, in weight units
     decide_every: int = 1          # trading days between decisions
     first_decision: int | None = None  # row index of the first decision; default = strategy.lookback
@@ -72,7 +73,7 @@ def run(prices: pd.DataFrame, strategy: Strategy, config: EngineConfig | None = 
     units = np.zeros(len(tickers))
     cash = config.initial_capital
     pending: np.ndarray | None = None
-    rate = config.cost_bps / 10_000
+    rate = np.array([(config.cost_bps_by_ticker or {}).get(t, config.cost_bps) for t in tickers]) / 10_000
 
     equity = np.empty(n_days)
     weights = np.zeros((n_days, len(tickers)))
@@ -84,7 +85,7 @@ def run(prices: pd.DataFrame, strategy: Strategy, config: EngineConfig | None = 
         gone = (~alive) & (units != 0)
         if gone.any():
             proceeds = units[gone] * px[t, gone]
-            cost = np.abs(proceeds).sum() * rate
+            cost = (np.abs(proceeds) * rate[gone]).sum()
             cash += proceeds.sum() - cost
             costs[t] += cost
             for i in np.nonzero(gone)[0]:
@@ -97,7 +98,7 @@ def run(prices: pd.DataFrame, strategy: Strategy, config: EngineConfig | None = 
             if np.max(np.abs(pending - current_w)) > config.band:
                 target_units = pending * value / px[t]
                 traded = np.abs(target_units - units) * px[t]
-                cost = traded.sum() * rate
+                cost = (traded * rate).sum()
                 # Pay the cost out of the portfolio: scale targets so value after cost is invested.
                 target_units *= (value - cost) / value
                 cash = value - cost - target_units @ px[t]

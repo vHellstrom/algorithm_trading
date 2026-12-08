@@ -39,15 +39,48 @@ def build_strategy(spec: dict, trading_cost: float | None = None):
     return cls(**spec)
 
 
+def engine_config(cfg: dict, panel) -> tuple[EngineConfig, float]:
+    """
+    The engine settings, with a currency fee added to `cost_bps` for every ticker
+    quoted in another currency than the base (`fx_fee_bps`: the broker converts on
+    every buy and every sell). Returns the config and the average cost over the
+    universe as a fraction, which the optimizers' turnover penalty uses.
+    """
+    block = dict(cfg.get("engine", {}))
+    fx_fee = float(block.pop("fx_fee_bps", 0.0))
+    engine_cfg = EngineConfig(**block)
+    if fx_fee:
+        engine_cfg.cost_bps_by_ticker = {
+            t: engine_cfg.cost_bps + (fx_fee if ccy.upper() != panel.base_currency else 0.0)
+            for t, ccy in panel.currencies.items()
+        }
+    by_ticker = engine_cfg.cost_bps_by_ticker or {}
+    universe = cfg["universe"]
+    mean_bps = sum(by_ticker.get(t, engine_cfg.cost_bps) for t in universe) / len(universe)
+    return engine_cfg, mean_bps / 10_000
+
+
+def _cost_line(engine_cfg: EngineConfig, cfg: dict, trading_cost: float) -> str:
+    fx_fee = cfg.get("engine", {}).get("fx_fee_bps", 0)
+    text = f"Trading cost {engine_cfg.cost_bps:g} bps per side"
+    if fx_fee:
+        text += f" + {fx_fee:g} bps currency fee on non-base-currency stocks (average {trading_cost * 10_000:.1f} bps)"
+    return text + f", no-trade band {engine_cfg.band:.0%}. "
+
+
+def _load(cfg: dict, start, end):
+    universe = cfg["universe"]
+    benchmark_tickers = [b["ticker"] for b in cfg.get("benchmarks", []) if "ticker" in b]
+    return load_panel(list(dict.fromkeys(universe + benchmark_tickers)), start, end,
+                      base_currency=cfg.get("base_currency"))
+
+
 def run_config(path: Path, save: bool = True) -> str:
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
     universe = cfg["universe"]
-    benchmark_tickers = [b["ticker"] for b in cfg.get("benchmarks", []) if "ticker" in b]
     end = cfg.get("end") or date.today().isoformat()
-    panel = load_panel(list(dict.fromkeys(universe + benchmark_tickers)), cfg["start"], end)
-
-    engine_cfg = EngineConfig(**cfg.get("engine", {}))
-    trading_cost = engine_cfg.cost_bps / 10_000
+    panel = _load(cfg, cfg["start"], end)
+    engine_cfg, trading_cost = engine_config(cfg, panel)
     specs = cfg.get("strategies") or [cfg["strategy"]]
     strategies = [build_strategy(s, trading_cost) for s in specs]
     # Every run starts trading on the same day: the first day all strategies can decide.
@@ -68,14 +101,15 @@ def run_config(path: Path, save: bool = True) -> str:
     filled_days = int(panel.filled.any(axis=1).sum())
     lines = [
         f"{path.stem}: {len(universe)} tickers, prices {panel.prices.index[0].date()} to {panel.prices.index[-1].date()}"
-        f" ({filled_days} days with a forward-filled price), currency {next(iter(panel.currencies.values()))}",
+        f" ({filled_days} days with a forward-filled price), currency {panel.base_currency}"
+        + (f" (converted from {', '.join(sorted(set(panel.currencies.values())))})" if len(set(panel.currencies.values())) > 1 else ""),
         "Exits (prices stop, sold at the last price): "
         + (", ".join(f"{t} after {d.date()}" for t, d in panel.exits.items()) or "none"),
         _large_moves_line(panel.prices[universe]),
         "",
         metrics.format_table(table),
         "",
-        f"Trading cost {engine_cfg.cost_bps:g} bps per side, no-trade band {engine_cfg.band:.0%}. "
+        _cost_line(engine_cfg, cfg, trading_cost)
         + "; ".join(f"{s.name} penalty {s.penalty:.4f}/yr per unit turnover" for s in strategies if hasattr(s, "penalty")),
         "",
         *[
@@ -101,12 +135,9 @@ def tune_config(path: Path, progress=None) -> str:
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
     tuning = cfg["tuning"]
     universe = cfg["universe"]
-    benchmark_tickers = [b["ticker"] for b in cfg.get("benchmarks", []) if "ticker" in b]
     end = cfg.get("end") or date.today().isoformat()
-    panel = load_panel(list(dict.fromkeys(universe + benchmark_tickers)), tuning.get("start", cfg["start"]), end)
-
-    engine_cfg = EngineConfig(**cfg.get("engine", {}))
-    trading_cost = engine_cfg.cost_bps / 10_000
+    panel = _load(cfg, tuning.get("start", cfg["start"]), end)
+    engine_cfg, trading_cost = engine_config(cfg, panel)
     specs = {s["type"]: s for s in (cfg.get("strategies") or [cfg["strategy"]])}
     grids = tuning["grids"]
     lookbacks = [build_strategy(s, trading_cost).lookback for s in specs.values()]
@@ -127,7 +158,7 @@ def tune_config(path: Path, progress=None) -> str:
         if progress:
             progress(f"{kind}: {len(walkforward.expand_grid(grid))} parameter sets over {len(prices)} days")
         grid_runs = walkforward.run_grid(prices, build, specs.get(kind, {"type": kind}), grid, engine_cfg, progress)
-        wf = walkforward.walk_forward(kind, grid_runs, folds, engine_cfg.cost_bps)
+        wf = walkforward.walk_forward(kind, grid_runs, folds, trading_cost * 10_000)
         wf_results.append(wf)
         columns[f"{kind}_wf"] = wf.returns
         best, best_rets = walkforward.hindsight_best(wf)
@@ -145,7 +176,7 @@ def tune_config(path: Path, progress=None) -> str:
     hindsight = {wf.strategy: walkforward.hindsight_best(wf)[0] for wf in wf_results}
     lines = [
         f"{path.stem} walk-forward: train on all years before each test year, test {folds[0].test_year}"
-        f" to {folds[-1].test_year}, pick by Sharpe of daily net returns, cost {engine_cfg.cost_bps:g} bps per side.",
+        f" to {folds[-1].test_year}, pick by Sharpe of daily net returns, cost {trading_cost * 10_000:.1f} bps per side on average.",
         f"Trading starts {trading_starts.date()} for every run (longest look-back in the grid).",
         "",
         "Out-of-sample years only:",

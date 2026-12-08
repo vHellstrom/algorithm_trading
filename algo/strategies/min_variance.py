@@ -6,7 +6,13 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from algo.optimize import cost_penalty, ledoit_wolf_cov, min_variance
+from algo.optimize import (
+    PERIODS_PER_YEAR,
+    cost_penalty,
+    estimation_returns,
+    ledoit_wolf_cov,
+    min_variance,
+)
 
 
 @dataclass
@@ -18,6 +24,7 @@ class MinVariance:
     """
 
     lookback: int = 252
+    return_freq: str = "daily"   # "weekly" for a universe that spans time zones (see optimize.estimation_returns)
     max_weight: float = 0.25
     trading_cost: float = 0.001
     holding_days: float = 63
@@ -31,7 +38,7 @@ class MinVariance:
         return cost_penalty(self.trading_cost, self.holding_days)
 
     def target_weights(self, history: pd.DataFrame, current: pd.Series) -> pd.Series:
-        returns = history.iloc[-(self.lookback + 1):].pct_change().iloc[1:]
-        cov = ledoit_wolf_cov(returns)
+        cov = ledoit_wolf_cov(estimation_returns(history, self.lookback, self.return_freq),
+                              periods_per_year=PERIODS_PER_YEAR[self.return_freq])
         prev = current if current.sum() > 0 else None
         return min_variance(cov, prev=prev, max_weight=self.max_weight, turnover_penalty=self.penalty)

@@ -38,7 +38,28 @@ def momentum_mu(history_returns: pd.DataFrame, skip_days: int = 21, shrinkage: f
     return (1 - shrinkage) * mu + shrinkage * mu.mean()
 
 
-def ledoit_wolf_cov(returns: pd.DataFrame, annualise: bool = True) -> pd.DataFrame:
+PERIODS_PER_YEAR = {"daily": TRADING_DAYS, "weekly": 52}
+
+
+def estimation_returns(history: pd.DataFrame, lookback: int, freq: str = "daily") -> pd.DataFrame:
+    """
+    Returns over the last `lookback` trading days, daily or weekly (Friday to Friday).
+
+    Weekly returns fix the closing-time problem in a mixed universe: Stockholm closes
+    at 17:30 CET, New York at 22:00 CET, so a US move after the Nordic close shows up
+    in Nordic prices a day later. Daily returns then understate the correlation
+    between the markets; over a week the lag mostly washes out.
+    """
+    window = history.iloc[-(lookback + 1):]
+    if freq == "daily":
+        return window.pct_change().iloc[1:]
+    if freq == "weekly":
+        weekly = window.resample("W-FRI").last()
+        return weekly.pct_change().iloc[1:].dropna(how="all")
+    raise ValueError(f"return_freq must be daily or weekly, not {freq!r}")
+
+
+def ledoit_wolf_cov(returns: pd.DataFrame, annualise: bool = True, periods_per_year: int = TRADING_DAYS) -> pd.DataFrame:
     """
     Ledoit-Wolf shrinkage of the sample covariance toward a scaled identity.
     The raw sample matrix of a short window is noisy, and a minimum-variance
@@ -47,7 +68,7 @@ def ledoit_wolf_cov(returns: pd.DataFrame, annualise: bool = True) -> pd.DataFra
     clean = returns.dropna()
     cov = LedoitWolf().fit(clean.to_numpy()).covariance_
     if annualise:
-        cov = cov * TRADING_DAYS
+        cov = cov * periods_per_year
     return pd.DataFrame(cov, index=returns.columns, columns=returns.columns)
 
 

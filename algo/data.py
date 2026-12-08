@@ -31,6 +31,7 @@ class Panel:
     filled: pd.DataFrame          # True where a value was forward-filled
     currencies: dict[str, str]
     exits: dict[str, pd.Timestamp] = field(default_factory=dict)  # last trading day of tickers that stopped
+    base_currency: str = ""       # the currency `prices` is in
 
     @property
     def returns(self) -> pd.DataFrame:
@@ -96,17 +97,42 @@ def large_moves(prices: pd.DataFrame, threshold: float = 0.25) -> pd.DataFrame:
     return hits.rename("move").reset_index().rename(columns={"level_0": "date", "level_1": "ticker"})
 
 
+LATE_START_DAYS = 10
+
+
+def to_base_currency(series: pd.Series, fx: pd.Series) -> pd.Series:
+    """
+    Multiply a local-currency price series by the rate into the base currency on the
+    same day. FX trades on days an exchange is closed and vice versa; the last known
+    rate stands for a day without one (never interpolated).
+    """
+    rate = fx.sort_index().reindex(series.index.union(fx.index)).ffill().reindex(series.index)
+    if rate.isna().any():
+        first = rate[rate.isna()].index[0]
+        raise PanelError(f"No exchange rate for {series.name} on or before {first.date()}.")
+    return series * rate
+
+
 def load_panel(
     tickers: list[str],
     start,
     end,
     db_path: Path | str | None = None,
     download=None,
+    base_currency: str | None = None,
 ) -> Panel:
     """
     Fetch (or read from the store) every ticker and build the panel.
+
+    With `base_currency` (only "SEK": finance_hub's store keeps rates into SEK),
+    every series is converted, so returns include the currency move, as they do for
+    a Swedish investor holding the stock. Without it, all tickers must share one
+    currency.
+
     `download` replaces the Yahoo call in tests (see core.prices.fetch.get_instrument).
     """
+    if base_currency is not None and base_currency.upper() != "SEK":
+        raise PanelError(f"base_currency {base_currency!r}: only SEK is supported (the price store keeps rates into SEK).")
     series, currencies = {}, {}
     for ticker in tickers:
         try:
@@ -115,7 +141,25 @@ def load_panel(
             raise PanelError(str(exc)) from exc
         series[ticker] = total_return_index(inst.prices, inst.dividends)
         currencies[ticker] = inst.currency
-    if len(set(currencies.values())) > 1:
-        raise PanelError(f"Mixed currencies {currencies}; this version trades one currency only.")
+    late = {t: s.index[0].date() for t, s in series.items()
+            if s.index[0] > pd.Timestamp(start) + pd.DateOffset(days=LATE_START_DAYS)}
+    if late:
+        raise PanelError(
+            f"These tickers have no prices until well after the start ({pd.Timestamp(start).date()}): {late}. "
+            "The panel would silently start late. Check the ticker (Yahoo may keep old history under a "
+            "previous symbol) or move the start date."
+        )
+    if base_currency is None:
+        if len(set(currencies.values())) > 1:
+            raise PanelError(f"Mixed currencies {currencies}; set base_currency: SEK in the config.")
+    else:
+        for ccy in sorted(set(currencies.values())):
+            try:
+                fx = fetch.get_fx_to_sek(ccy, start, end, db_path=db_path, download=download)
+            except fetch.DataError as exc:
+                raise PanelError(str(exc)) from exc
+            for ticker in [t for t, c in currencies.items() if c == ccy]:
+                series[ticker] = to_base_currency(series[ticker], fx)
     prices, filled, exits = align(series)
-    return Panel(prices=prices, filled=filled, currencies=currencies, exits=exits)
+    return Panel(prices=prices, filled=filled, currencies=currencies, exits=exits,
+                 base_currency=(base_currency or next(iter(currencies.values()))).upper())
