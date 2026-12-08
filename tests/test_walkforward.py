@@ -73,14 +73,15 @@ def test_tune_end_to_end(tmp_path, monkeypatch):
     config = tmp_path / "t.yaml"
     config.write_text(
         "start: '2017-01-02'\nend: '2020-12-31'\nuniverse: [AAA, BBB, CCC, DDD]\n"
-        "strategies:\n  - {type: min_variance, lookback: 60, max_weight: 0.5}\n"
+        "strategies:\n  - {type: min_variance, lookback: 60, max_weight: 0.5}\n  - {type: risk_parity, lookback: 60}\n"
         "benchmarks:\n  - {type: equal_weight}\n  - {type: buy_and_hold, ticker: SPY}\n"
         "tuning:\n  first_test_year: 2019\n  grids:\n"
-        "    min_variance: {lookback: [40, 80], holding_days: [21, 252]}\n",
+        "    min_variance: {lookback: [40, 80], holding_days: [21, 252]}\n"
+        "    risk_parity: {lookback: [40, 80]}\n",
         encoding="utf-8",
     )
     report = cli.tune_config(config)
-    for word in ("min_variance_wf", "min_variance_best", "min_variance_cfg", "buy_and_hold_SPY"):
+    for word in ("min_variance_wf", "min_variance_best", "min_variance_cfg", "risk_parity_wf", "risk_parity_cfg", "buy_and_hold_SPY"):
         assert word in report
     assert "2019" in report and "2020" in report
     assert report.rstrip().endswith("not financial advice.")

@@ -32,7 +32,7 @@ The price code in `core/` is copied from finance_hub (see `core/VENDORED.md`). S
 |---|---|
 | `core/prices/` | Yahoo download and the shared SQLite price store (vendored, don't edit here) |
 | `algo/data.py` | Builds a panel of total-return prices (close + reinvested dividends), one calendar, short gaps forward-filled, long gaps refused |
-| `algo/strategies/` | A strategy maps history up to day t to target weights. `min_variance`, `max_sharpe`, `equal_weight`, `buy_and_hold` |
+| `algo/strategies/` | A strategy maps history up to day t to target weights. `min_variance`, `max_sharpe`, `risk_parity`, `equal_weight`, `buy_and_hold` |
 | `algo/optimize.py` | The models: Ledoit-Wolf covariance, long-only min variance and max Sharpe with a weight cap and an L1 turnover penalty, momentum return estimate (cvxpy) |
 | `algo/engine.py` | The only place that trades: decisions at the close of t fill at the close of t+1, costs in bps per side, a no-trade band |
 | `algo/metrics.py` | CAGR, volatility, Sharpe, max drawdown, turnover and costs, measured from the first trade |
@@ -60,6 +60,20 @@ on ten stocks that were already mega caps at the end of 2014 (AAPL, MSFT, AMZN, 
 JNJ, XOM, PG, KO, WMT), compared with equal weight (monthly reset) and SPY. Expect lower
 volatility and drawdown than equal weight at similar or lower return; a much better
 result points to a bug before it points to an edge.
+
+## Third strategy: risk parity (equal risk contribution)
+
+Each stock contributes the same share of portfolio variance: w_i (S w)_i = w'S w / n.
+Solved through the convex problem (Spinu 2013; Maillard, Roncalli and Teiletche 2010)
+
+    min  1/2 y' S y - (1/n) sum(log y_i),   y > 0,    w = y / sum(y)
+
+on the same Ledoit-Wolf covariance as the other two. It needs no return estimate, has a
+unique long-only solution, and for two assets gives weights proportional to 1/volatility.
+It sits between equal weight (equal capital) and minimum variance (least total risk). No
+weight cap and no turnover penalty: a cap would break the equal contributions, and the
+solution moves only as fast as the covariance, so the no-trade band is enough. The only
+tuned parameter is the look-back.
 
 ## Trading cost and the turnover penalty
 
@@ -140,5 +154,5 @@ stocks takes 10 to 15 minutes.
 
 ## Next steps
 
-1. Risk parity, CVaR (LP) and robust mean-variance (SOCP).
+1. CVaR (LP) and robust mean-variance (SOCP).
 2. A local page to compare saved runs.

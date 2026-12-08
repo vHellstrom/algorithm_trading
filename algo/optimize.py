@@ -166,3 +166,34 @@ def max_sharpe(
     )
     weights = np.clip(weights, 0, None)
     return pd.Series(weights / weights.sum(), index=cov.index)
+
+
+def risk_parity(cov: pd.DataFrame) -> pd.Series:
+    """
+    Equal risk contribution: every asset adds the same amount to portfolio variance,
+    w_i * (S w)_i = w' S w / n for all i.
+
+    Solved through the convex problem of Spinu (2013) / Maillard, Roncalli and
+    Teiletche (2010):
+
+        min  1/2 y' S y - (1/n) * sum(log y_i),   y > 0
+
+    whose first-order condition y_i * (S y)_i = 1/n is the equal-contribution
+    condition; w = y / sum(y). The solution is unique and long-only, needs no return
+    estimate, and for two assets reduces to weights proportional to 1/volatility.
+    A weight cap has no place here: it would break the equal contributions.
+    """
+    n = len(cov)
+    sigma = cov.to_numpy()
+    sigma = (sigma + sigma.T) / 2
+    y = cp.Variable(n, pos=True)
+    problem = cp.Problem(cp.Minimize(0.5 * cp.quad_form(y, cp.psd_wrap(sigma)) - cp.sum(cp.log(y)) / n))
+    y_val = _solve(problem, y)
+    return pd.Series(y_val / y_val.sum(), index=cov.index)
+
+
+def risk_contributions(weights: pd.Series, cov: pd.DataFrame) -> pd.Series:
+    """Each asset's share of portfolio variance (sums to 1)."""
+    w = weights.reindex(cov.index).to_numpy()
+    contrib = w * (cov.to_numpy() @ w)
+    return pd.Series(contrib / contrib.sum(), index=cov.index)

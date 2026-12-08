@@ -44,6 +44,6 @@ def test_shipped_configs_parse():
         assert len(cfg["universe"]) == len(set(cfg["universe"])), path.name
         for spec in cfg.get("strategies") or [cfg["strategy"]]:
             s = cli.build_strategy(spec, trading_cost=0.001)
-            assert s.max_weight * len(cfg["universe"]) >= 1, path.name
+            assert getattr(s, "max_weight", 1.0) * len(cfg["universe"]) >= 1, path.name
     top30 = yaml.safe_load((REPO_ROOT / "configs" / "top30_2014.yaml").read_text(encoding="utf-8"))
     assert len(top30["universe"]) == 30
