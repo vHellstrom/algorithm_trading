@@ -1,0 +1,72 @@
+# The 30 largest S&P 500 companies by market cap on 31 Dec 2014, held fixed for the whole test.
+# Fixing the list at the start date removes most of the hindsight in the 10-stock config:
+# nothing here was chosen because it did well afterwards. Names that stop trading are sold
+# at their last price (engine exits); as of 2026-12-08 all 30 still trade.
+#
+# Sources (market cap at 31 Dec 2014):
+#   ranks 1-20: https://www.finhacker.cz/en/top-20-sp-500-companies-by-market-cap/ (2014 table)
+#   ranks 21-30: https://stockanalysis.com/stocks/<ticker>/market-cap/ (Dec 31, 2014 row);
+#   AT&T (rank 20) shows 174.23B on both, so the two sources agree.
+# Market cap, not float-adjusted index weight: the order differs slightly from S&P's weights
+# (e.g. Berkshire, Walmart, Facebook had lower float). Google's two share classes are counted
+# together for the rank; only GOOGL is held. Facebook trades as META, Yahoo keeps its history.
+# Just missed: HD 138.3B, PM 126.6B, QCOM 123.6B, AMGN 121.2B.
+name: top30_2014
+start: "2014-01-02"      # the first 252 trading days are warm-up only, trading starts Jan 2015
+end: null
+universe: [
+  AAPL,   # 647.4B
+  XOM,    # 391.5B
+  MSFT,   # 382.9B
+  BRK-B,  # 369.6B
+  GOOGL,  # 360.0B (both classes)
+  JNJ,    # 292.7B
+  WFC,    # 284.4B
+  WMT,    # 276.8B
+  GE,     # 253.8B
+  PG,     # 246.1B
+  JPM,    # 233.9B
+  META,   # 217.5B (Facebook)
+  CVX,    # 212.1B
+  ORCL,   # 197.5B
+  PFE,    # 196.3B
+  VZ,     # 194.1B
+  BAC,    # 188.1B
+  KO,     # 184.9B
+  INTC,   # 175.5B
+  T,      # 174.2B
+  C,      # 163.9B
+  V,      # 162.2B
+  MRK,    # 161.9B
+  DIS,    # 159.7B
+  IBM,    # 158.8B
+  CMCSA,  # 149.5B
+  AMZN,   # 143.7B
+  CSCO,   # 142.2B
+  GILD,   # 142.2B
+  PEP,    # 141.5B
+]
+
+strategies:
+  - type: min_variance
+    lookback: 252
+    max_weight: 0.10       # 30 names: a 10 % cap keeps at least 10 holdings
+    holding_days: 63
+  - type: max_sharpe
+    lookback: 252
+    max_weight: 0.10
+    holding_days: 1
+    mu_skip_days: 21
+    mu_shrinkage: 0.5
+
+benchmarks:
+  - type: equal_weight
+    rebalance_days: 21
+  - type: buy_and_hold
+    ticker: SPY
+
+engine:
+  initial_capital: 100000
+  cost_bps: 10
+  band: 0.01
+  decide_every: 1

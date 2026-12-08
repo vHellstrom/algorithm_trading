@@ -81,3 +81,23 @@ def test_min_variance_prefers_the_quiet_asset():
     assert final.idxmax() == "A0"
     assert final["A0"] == pytest.approx(0.6, abs=0.02)
     assert np.isclose(final.sum(), 1.0, atol=1e-6)
+
+
+def test_exit_sells_at_last_price_and_hides_the_ticker():
+    idx = pd.bdate_range("2020-01-01", periods=12)
+    prices = pd.DataFrame({"a": [100.0] * 12, "b": [50.0] * 6 + [np.nan] * 6}, index=idx)
+    spy = Spy()
+    res = run(prices, spy, EngineConfig(cost_bps=0, first_decision=1))
+    exit_row = res.trades[res.trades["reason"] == "exit"]
+    assert list(exit_row["ticker"]) == ["b"] and exit_row["date"].iloc[0] == idx[6]
+    assert exit_row["price"].iloc[0] == 50.0
+    # Nothing was lost at the exit, and the cash went back into the survivor.
+    assert res.equity.iloc[-1] == pytest.approx(100_000)
+    assert res.weights["b"].iloc[-1] == 0 and res.weights["a"].iloc[-1] == pytest.approx(1.0)
+
+
+def test_gap_inside_a_series_is_refused():
+    idx = pd.bdate_range("2020-01-01", periods=5)
+    prices = pd.DataFrame({"a": [1.0, np.nan, 1.0, 1.0, 1.0]}, index=idx)
+    with pytest.raises(ValueError, match="gaps"):
+        run(prices, EqualWeight(), EngineConfig(first_decision=0))

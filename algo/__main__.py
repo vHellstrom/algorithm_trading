@@ -17,7 +17,7 @@ from pathlib import Path
 import yaml
 
 from algo import metrics, runs
-from algo.data import load_panel
+from algo.data import large_moves, load_panel
 from algo.engine import EngineConfig, run
 from algo.strategies import REGISTRY
 
@@ -66,6 +66,9 @@ def run_config(path: Path, save: bool = True) -> str:
     lines = [
         f"{path.stem}: {len(universe)} tickers, prices {panel.prices.index[0].date()} to {panel.prices.index[-1].date()}"
         f" ({filled_days} days with a forward-filled price), currency {next(iter(panel.currencies.values()))}",
+        "Exits (prices stop, sold at the last price): "
+        + (", ".join(f"{t} after {d.date()}" for t, d in panel.exits.items()) or "none"),
+        _large_moves_line(panel.prices[universe]),
         "",
         metrics.format_table(table),
         "",
@@ -81,6 +84,14 @@ def run_config(path: Path, save: bool = True) -> str:
         DISCLAIMER,
     ]
     return "\n".join(lines)
+
+
+def _large_moves_line(prices) -> str:
+    hits = large_moves(prices)
+    if hits.empty:
+        return "One-day moves over 25 %: none"
+    listed = ", ".join(f"{r.ticker} {r.date.date()} {r.move:+.0%}" for r in hits.itertuples())
+    return f"One-day moves over 25 % (check for unadjusted spin-offs or bad data): {listed}"
 
 
 def main(argv=None) -> None:

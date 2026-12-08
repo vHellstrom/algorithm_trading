@@ -11,6 +11,10 @@ Day order, for each trading day t:
 
 The no-trade band: an order is placed only if some weight is more than `band`
 away from its target. When it is, the whole portfolio is moved to target.
+
+Exits: a ticker whose prices stop (NaN from some day to the end: delisted or
+acquired) is sold at its last price on the first day it has none, paying the
+usual cost, and is no longer shown to the strategy.
 """
 
 from __future__ import annotations
@@ -37,7 +41,7 @@ class RunResult:
     strategy: str
     equity: pd.Series
     weights: pd.DataFrame          # end-of-day weights after trading
-    trades: pd.DataFrame           # one row per (date, ticker) fill
+    trades: pd.DataFrame           # one row per (date, ticker) fill; reason = rebalance or exit
     costs: pd.Series               # cost paid per day
     config: EngineConfig = field(default_factory=EngineConfig)
 
@@ -46,12 +50,20 @@ class RunResult:
         return self.equity.pct_change().fillna(0.0)
 
 
+def _check_only_trailing_nans(prices: pd.DataFrame) -> None:
+    for ticker in prices.columns:
+        col = prices[ticker]
+        last = col.last_valid_index()
+        if last is None or col.loc[:last].isna().any():
+            raise ValueError(f"prices for {ticker} have gaps; align the panel first (only an exit may end a series early).")
+
+
 def run(prices: pd.DataFrame, strategy: Strategy, config: EngineConfig | None = None) -> RunResult:
     config = config or EngineConfig()
-    if prices.isna().any().any():
-        raise ValueError("prices contain NaN; align the panel first.")
+    _check_only_trailing_nans(prices)
     tickers = list(prices.columns)
-    px = prices.to_numpy(dtype="float64")
+    alive_all = prices.notna().to_numpy()
+    px = prices.ffill().to_numpy(dtype="float64")
     n_days = len(prices)
     first = config.first_decision if config.first_decision is not None else strategy.lookback
     if first >= n_days - 1:
@@ -68,8 +80,19 @@ def run(prices: pd.DataFrame, strategy: Strategy, config: EngineConfig | None = 
     trade_rows = []
 
     for t in range(n_days):
+        alive = alive_all[t]
+        gone = (~alive) & (units != 0)
+        if gone.any():
+            proceeds = units[gone] * px[t, gone]
+            cost = np.abs(proceeds).sum() * rate
+            cash += proceeds.sum() - cost
+            costs[t] += cost
+            for i in np.nonzero(gone)[0]:
+                trade_rows.append((prices.index[t], tickers[i], -units[i], px[t, i], abs(units[i] * px[t, i]), "exit"))
+            units[gone] = 0.0
         value = cash + units @ px[t]
         if pending is not None:
+            pending = np.where(alive, pending, 0.0)
             current_w = units * px[t] / value
             if np.max(np.abs(pending - current_w)) > config.band:
                 target_units = pending * value / px[t]
@@ -79,23 +102,24 @@ def run(prices: pd.DataFrame, strategy: Strategy, config: EngineConfig | None = 
                 target_units *= (value - cost) / value
                 cash = value - cost - target_units @ px[t]
                 for i in np.nonzero(traded > 1e-9)[0]:
-                    trade_rows.append((prices.index[t], tickers[i], (target_units[i] - units[i]), px[t, i], traded[i]))
+                    trade_rows.append((prices.index[t], tickers[i], (target_units[i] - units[i]), px[t, i], traded[i], "rebalance"))
                 units = target_units
-                costs[t] = cost
+                costs[t] += cost
                 value -= cost
             pending = None
         equity[t] = value
         weights[t] = units * px[t] / value
 
         if t >= first and (t - first) % config.decide_every == 0 and t < n_days - 1:
-            history = prices.iloc[: t + 1]
-            current = pd.Series(weights[t], index=tickers)
+            live = [c for c, a in zip(tickers, alive, strict=True) if a]
+            history = prices[live].iloc[: t + 1]
+            current = pd.Series(weights[t], index=tickers)[live]
             target = strategy.target_weights(history, current).reindex(tickers).fillna(0.0)
             if (target < -1e-9).any() or target.sum() > 1 + 1e-6:
                 raise ValueError(f"{strategy.name} returned invalid weights (short or levered): {target.to_dict()}")
             pending = target.to_numpy()
 
-    trades = pd.DataFrame(trade_rows, columns=["date", "ticker", "units", "price", "value"])
+    trades = pd.DataFrame(trade_rows, columns=["date", "ticker", "units", "price", "value", "reason"])
     return RunResult(
         strategy=strategy.name,
         equity=pd.Series(equity, index=prices.index, name=strategy.name),
