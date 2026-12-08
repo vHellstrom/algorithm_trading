@@ -58,6 +58,8 @@ strategies:
     holding_days: 1
     mu_skip_days: 21
     mu_shrinkage: 0.5
+  - type: risk_parity    # equal risk contribution, no cap or penalty needed
+    lookback: 252
 
 benchmarks:
   - type: equal_weight
@@ -72,7 +74,7 @@ engine:
   decide_every: 1
 
 # Walk-forward tuning: python -m algo tune configs/top30_2014.yaml
-# Every grid point is simulated once over the whole period (30 to 50 seconds each for 30
+# Every grid point is simulated once over the whole period (10 to 50 seconds each for 30
 # names, so 10 to 15 minutes in all), then each test year uses the parameters that did best on all earlier years.
 tuning:
   start: "2013-01-02"      # an extra year of history so a 504-day look-back still trades from Jan 2015
@@ -84,3 +86,5 @@ tuning:
     max_sharpe:
       lookback: [126, 252, 504]
       holding_days: [1, 5, 21]
+    risk_parity:
+      lookback: [126, 252, 504]

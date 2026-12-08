@@ -18,6 +18,8 @@ strategies:
     holding_days: 1        # judge a trade over the 1-day decision interval (see MaxSharpe docstring)
     mu_skip_days: 21       # 12-1 momentum
     mu_shrinkage: 0.5      # halfway toward the cross-sectional average
+  - type: risk_parity    # equal risk contribution, no cap or penalty needed
+    lookback: 252
 
 benchmarks:
   - type: equal_weight
