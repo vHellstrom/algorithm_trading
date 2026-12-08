@@ -1,0 +1,24 @@
+[project]
+name = "algorithm-trading"
+version = "0.1.0"
+description = "Local app for building and backtesting trading algorithms"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=2.2",
+    "numpy>=1.24",
+    "yfinance>=1.0",
+    "cvxpy>=1.5",
+    "scikit-learn>=1.4",
+    "pyyaml>=6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["algo", "algo.strategies", "core", "core.prices"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["network: fetches live data from Yahoo (skipped by default)"]
+addopts = "-m 'not network'"

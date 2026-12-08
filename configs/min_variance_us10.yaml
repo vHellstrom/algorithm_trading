@@ -1,0 +1,24 @@
+# Rolling minimum variance on ten US stocks that were already mega caps at the end of 2014,
+# so the list isn't picked with hindsight. See README for the reasoning.
+name: min_variance_us10
+start: "2014-01-02"      # the first 252 trading days are warm-up only
+end: null                # null = today
+universe: [AAPL, MSFT, AMZN, GOOGL, JPM, JNJ, XOM, PG, KO, WMT]
+
+strategy:
+  type: min_variance
+  lookback: 252
+  max_weight: 0.25
+  turnover_penalty: 0.001   # not tuned yet; tune on 2015-2020 only
+
+benchmarks:
+  - type: equal_weight
+    rebalance_days: 21
+  - type: buy_and_hold
+    ticker: SPY
+
+engine:
+  initial_capital: 100000
+  cost_bps: 5
+  band: 0.01
+  decide_every: 1
