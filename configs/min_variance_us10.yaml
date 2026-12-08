@@ -1,15 +1,23 @@
-# Rolling minimum variance on ten US stocks that were already mega caps at the end of 2014,
-# so the list isn't picked with hindsight. See README for the reasoning.
+# Minimum variance and maximum Sharpe on ten US stocks that were already mega caps at the
+# end of 2014, so the list isn't picked with hindsight. See README for the reasoning.
 name: min_variance_us10
 start: "2014-01-02"      # the first 252 trading days are warm-up only
 end: null                # null = today
 universe: [AAPL, MSFT, AMZN, GOOGL, JPM, JNJ, XOM, PG, KO, WMT]
 
-strategy:
-  type: min_variance
-  lookback: 252
-  max_weight: 0.25
-  turnover_penalty: 0.001   # not tuned yet; tune on 2015-2020 only
+# Each strategy's optimizer penalises turnover at the engine's cost (cost_bps below),
+# spread over `holding_days`. Set `turnover_penalty` in a block to override it.
+strategies:
+  - type: min_variance
+    lookback: 252
+    max_weight: 0.25
+    holding_days: 63
+  - type: max_sharpe
+    lookback: 252
+    max_weight: 0.25
+    holding_days: 1        # judge a trade over the 1-day decision interval (see MaxSharpe docstring)
+    mu_skip_days: 21       # 12-1 momentum
+    mu_shrinkage: 0.5      # halfway toward the cross-sectional average
 
 benchmarks:
   - type: equal_weight
@@ -19,6 +27,6 @@ benchmarks:
 
 engine:
   initial_capital: 100000
-  cost_bps: 5
+  cost_bps: 10             # 0.1 % of traded value, per side
   band: 0.01
   decide_every: 1

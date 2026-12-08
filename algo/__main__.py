@@ -24,10 +24,16 @@ from algo.strategies import REGISTRY
 DISCLAIMER = "Personal research tool, not financial advice."
 
 
-def build_strategy(spec: dict):
+def build_strategy(spec: dict, trading_cost: float | None = None):
+    """A strategy from its config block. Strategies with a `trading_cost` field get the
+    engine's cost unless the block sets its own, so the optimizer's penalty and the
+    simulated cost come from one number."""
     spec = dict(spec)
     kind = spec.pop("type")
-    return REGISTRY[kind](**spec)
+    cls = REGISTRY[kind]
+    if trading_cost is not None and "trading_cost" in getattr(cls, "__dataclass_fields__", {}):
+        spec.setdefault("trading_cost", trading_cost)
+    return cls(**spec)
 
 
 def run_config(path: Path, save: bool = True) -> str:
@@ -37,14 +43,16 @@ def run_config(path: Path, save: bool = True) -> str:
     end = cfg.get("end") or date.today().isoformat()
     panel = load_panel(list(dict.fromkeys(universe + benchmark_tickers)), cfg["start"], end)
 
-    strategy = build_strategy(cfg["strategy"])
     engine_cfg = EngineConfig(**cfg.get("engine", {}))
-    # Every run starts trading on the same day: the main strategy's first decision.
-    engine_cfg.first_decision = engine_cfg.first_decision or strategy.lookback
+    trading_cost = engine_cfg.cost_bps / 10_000
+    specs = cfg.get("strategies") or [cfg["strategy"]]
+    strategies = [build_strategy(s, trading_cost) for s in specs]
+    # Every run starts trading on the same day: the first day all strategies can decide.
+    engine_cfg.first_decision = engine_cfg.first_decision or max(s.lookback for s in strategies)
 
-    results = [run(panel.prices[universe], strategy, engine_cfg)]
+    results = [run(panel.prices[universe], s, engine_cfg) for s in strategies]
     for bench in cfg.get("benchmarks", []):
-        b = build_strategy(bench)
+        b = build_strategy(bench, trading_cost)
         columns = [bench["ticker"]] if "ticker" in bench else universe
         results.append(run(panel.prices[columns], b, engine_cfg))
         if "ticker" in bench:
@@ -61,8 +69,14 @@ def run_config(path: Path, save: bool = True) -> str:
         "",
         metrics.format_table(table),
         "",
-        f"Final weights ({results[0].strategy}): "
-        + ", ".join(f"{t} {w:.0%}" for t, w in results[0].weights.iloc[-1].sort_values(ascending=False).items() if w > 0.005),
+        f"Trading cost {engine_cfg.cost_bps:g} bps per side, no-trade band {engine_cfg.band:.0%}. "
+        + "; ".join(f"{s.name} penalty {s.penalty:.4f}/yr per unit turnover" for s in strategies if hasattr(s, "penalty")),
+        "",
+        *[
+            f"Final weights ({r.strategy}): "
+            + ", ".join(f"{t} {w:.0%}" for t, w in r.weights.iloc[-1].sort_values(ascending=False).items() if w > 0.005)
+            for r in results[: len(strategies)]
+        ],
         "",
         DISCLAIMER,
     ]

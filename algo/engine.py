@@ -26,7 +26,7 @@ from algo.strategies import Strategy
 @dataclass
 class EngineConfig:
     initial_capital: float = 100_000.0
-    cost_bps: float = 5.0          # per side, on traded value
+    cost_bps: float = 10.0         # per side, on traded value (0.1 %)
     band: float = 0.01             # no-trade band, in weight units
     decide_every: int = 1          # trading days between decisions
     first_decision: int | None = None  # row index of the first decision; default = strategy.lookback

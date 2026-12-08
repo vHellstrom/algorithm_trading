@@ -32,8 +32,8 @@ The price code in `core/` is copied from finance_hub (see `core/VENDORED.md`). S
 |---|---|
 | `core/prices/` | Yahoo download and the shared SQLite price store (vendored, don't edit here) |
 | `algo/data.py` | Builds a panel of total-return prices (close + reinvested dividends), one calendar, short gaps forward-filled, long gaps refused |
-| `algo/strategies/` | A strategy maps history up to day t to target weights. `min_variance`, `equal_weight`, `buy_and_hold` |
-| `algo/optimize.py` | The models: Ledoit-Wolf covariance, long-only min variance with a weight cap and an L1 turnover penalty (cvxpy) |
+| `algo/strategies/` | A strategy maps history up to day t to target weights. `min_variance`, `max_sharpe`, `equal_weight`, `buy_and_hold` |
+| `algo/optimize.py` | The models: Ledoit-Wolf covariance, long-only min variance and max Sharpe with a weight cap and an L1 turnover penalty, momentum return estimate (cvxpy) |
 | `algo/engine.py` | The only place that trades: decisions at the close of t fill at the close of t+1, costs in bps per side, a no-trade band |
 | `algo/metrics.py` | CAGR, volatility, Sharpe, max drawdown, turnover and costs, measured from the first trade |
 | `algo/runs.py` | Saves config, git commit, equity, weights and trades per run |
@@ -61,12 +61,42 @@ JNJ, XOM, PG, KO, WMT), compared with equal weight (monthly reset) and SPY. Expe
 volatility and drawdown than equal weight at similar or lower return; a much better
 result points to a bug before it points to an edge.
 
-`turnover_penalty` is not tuned yet. Tune it on 2015 to 2020 only and keep 2021 onward as
-the out-of-sample check.
+## Trading cost and the turnover penalty
+
+The engine charges `cost_bps` per side on traded value (10 bps = 0.1 % by default). The
+same number feeds each optimizer's penalty, so the model knows what trading costs:
+
+    lambda = trading_cost * 252 / holding_days
+
+A trade costs `trading_cost` once; spread over the days you expect to hold the result, it
+is an annual drag in the same units as expected return and variance. Set
+`turnover_penalty` in a strategy block to override lambda directly.
+
+| Strategy | holding_days | lambda at 0.1 % | Why |
+|---|---|---|---|
+| min_variance | 63 | 0.004 | The covariance moves slowly; a quarter's holding is a fair horizon |
+| max_sharpe | 1 | 0.252 | Re-decided daily, and the momentum estimate moves 2 to 3 %/yr a day on noise alone. With 63 days, turnover hit about 600 %/yr on synthetic data |
+
+## Second strategy: maximum Sharpe ratio
+
+Expected returns are 12-1 momentum (mean daily return over the window, skipping the last
+21 days), shrunk halfway toward the cross-sectional average. Two convex steps:
+
+1. Tangency portfolio through the homogenised QP (y = kappa * w):
+   `min y' S y  s.t.  mu' y = 1, sum(y) = kappa, 0 <= y <= 0.25 kappa`.
+2. Mean-variance utility with the risk aversion gamma = mu'w* / w*'S w* at which utility
+   peaks at that tangency portfolio, minus the turnover penalty. With lambda = 0 this
+   returns the tangency portfolio; the quadratic term keeps weights moving smoothly
+   when mu changes.
+
+If no allowed portfolio has an expected return above the risk-free rate (0), there is no
+long-only tangency portfolio and it falls back to minimum variance.
+
+Expect max Sharpe to look worse than minimum variance out of sample more often than not:
+it depends on the return estimate, which is the noisiest input in the whole model.
 
 ## Next steps
 
-1. Mean-variance with a momentum return estimate (same optimizer, adds expected returns).
-2. In-sample / out-of-sample split in the report.
-3. Risk parity, CVaR (LP) and robust mean-variance (SOCP).
-4. A local page to compare saved runs.
+1. In-sample / out-of-sample split in the report.
+2. Risk parity, CVaR (LP) and robust mean-variance (SOCP).
+3. A local page to compare saved runs.
