@@ -95,8 +95,27 @@ long-only tangency portfolio and it falls back to minimum variance.
 Expect max Sharpe to look worse than minimum variance out of sample more often than not:
 it depends on the return estimate, which is the noisiest input in the whole model.
 
+## Universes
+
+| Config | Universe | Hindsight |
+|---|---|---|
+| `configs/min_variance_us10.yaml` | 10 mega caps picked by hand | Some: picked in 2026 from names known to have stayed large |
+| `configs/top30_2014.yaml` | The 30 largest S&P 500 companies by market cap on 31 Dec 2014, fixed for the whole test | Little: the list is a rule applied on the start date, with sources in the file |
+
+Run the second with `python -m algo run configs/top30_2014.yaml`.
+
+**Exits.** A ticker whose prices stop before the end (delisted, acquired) is sold at its
+last price on the next day and dropped from what the strategy sees. Keeping leavers in the
+universe is what removes survivorship bias. All 30 names from 2014 still trade today, so
+this matters for older start dates and wider universes more than for this one.
+
+**Large one-day moves.** Every report lists days where a stock moved more than 25 %. Yahoo
+does not always adjust for spin-offs (GE in 2023 and 2024, AT&T's WarnerMedia in 2022), and
+an unadjusted spin-off shows up as a loss the holder never had. Check any listed day against
+the company's history before trusting a result.
+
 ## Next steps
 
-1. In-sample / out-of-sample split in the report.
+1. Walk-forward tuning: in-sample / out-of-sample split in the report.
 2. Risk parity, CVaR (LP) and robust mean-variance (SOCP).
 3. A local page to compare saved runs.

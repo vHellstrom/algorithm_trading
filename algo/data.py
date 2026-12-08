@@ -11,7 +11,7 @@ independent answer key and dividends can never be counted twice.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
@@ -27,13 +27,14 @@ class PanelError(RuntimeError):
 
 @dataclass
 class Panel:
-    prices: pd.DataFrame          # total-return index, one column per ticker
+    prices: pd.DataFrame          # total-return index, one column per ticker; NaN after an exit
     filled: pd.DataFrame          # True where a value was forward-filled
     currencies: dict[str, str]
+    exits: dict[str, pd.Timestamp] = field(default_factory=dict)  # last trading day of tickers that stopped
 
     @property
     def returns(self) -> pd.DataFrame:
-        return self.prices.pct_change().iloc[1:]
+        return self.prices.pct_change(fill_method=None).iloc[1:]
 
 
 def total_return_index(close: pd.Series, dividends: pd.Series) -> pd.Series:
@@ -48,21 +49,51 @@ def total_return_index(close: pd.Series, dividends: pd.Series) -> pd.Series:
     return tr.rename(close.name)
 
 
-def align(series: dict[str, pd.Series], max_ffill: int = MAX_FFILL_DAYS) -> tuple[pd.DataFrame, pd.DataFrame]:
+def align(
+    series: dict[str, pd.Series], max_ffill: int = MAX_FFILL_DAYS
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Timestamp]]:
     """
     Put every ticker on one calendar (the union of their trading days), starting on
     the first day all of them have a price. Forward-fill short gaps (a closed
-    exchange: yesterday's price stands); refuse gaps longer than `max_ffill`.
+    exchange: yesterday's price stands); refuse longer gaps inside a series.
+
+    A series that stops more than `max_ffill` days before the panel ends is an exit
+    (delisted, acquired): its prices stay NaN after its last day, and the exit date
+    is returned so the engine can sell it. A universe fixed at the start date must
+    keep its leavers, or the backtest only ever holds survivors.
     """
     frame = pd.DataFrame(series).sort_index()
     first_common = max(s.first_valid_index() for s in series.values())
     frame = frame.loc[first_common:]
-    missing = frame.isna()
+    exits: dict[str, pd.Timestamp] = {}
     for ticker in frame.columns:
-        runs = missing[ticker].astype(int).groupby((~missing[ticker]).cumsum()).sum()
-        if runs.max() > max_ffill:
+        last = frame[ticker].last_valid_index()
+        tail = len(frame.loc[last:]) - 1
+        if tail > max_ffill:
+            exits[ticker] = last
+        inner = frame[ticker].loc[:last].isna()
+        runs = inner.astype(int).groupby((~inner).cumsum()).sum()
+        if len(runs) and runs.max() > max_ffill:
             raise PanelError(f"{ticker} has a gap of {int(runs.max())} trading days; refusing to fill it.")
-    return frame.ffill(), missing
+    filled = frame.isna()
+    prices = frame.ffill()
+    for ticker, last in exits.items():
+        prices.loc[prices.index > last, ticker] = float("nan")
+        filled.loc[filled.index > last, ticker] = False
+    return prices, filled, exits
+
+
+def large_moves(prices: pd.DataFrame, threshold: float = 0.25) -> pd.DataFrame:
+    """
+    Days on which a total-return series moved more than `threshold` in one day.
+    Real crashes happen, but so do data errors: a spin-off Yahoo didn't adjust for
+    shows up as a one-day loss the holder never had. Printed with every run so a
+    suspicious jump gets looked at.
+    """
+    rets = prices.pct_change(fill_method=None)
+    hits = rets.stack()
+    hits = hits[hits.abs() > threshold]
+    return hits.rename("move").reset_index().rename(columns={"level_0": "date", "level_1": "ticker"})
 
 
 def load_panel(
@@ -86,5 +117,5 @@ def load_panel(
         currencies[ticker] = inst.currency
     if len(set(currencies.values())) > 1:
         raise PanelError(f"Mixed currencies {currencies}; this version trades one currency only.")
-    prices, filled = align(series)
-    return Panel(prices=prices, filled=filled, currencies=currencies)
+    prices, filled, exits = align(series)
+    return Panel(prices=prices, filled=filled, currencies=currencies, exits=exits)
