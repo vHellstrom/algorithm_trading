@@ -72,3 +72,24 @@ def format_table(table: pd.DataFrame) -> str:
     widths = [max(len(str(r[i])) for r in rows + [header]) for i in range(len(header))]
     line = lambda r: "  ".join(str(c).ljust(w) if i == 0 else str(c).rjust(w) for i, (c, w) in enumerate(zip(r, widths, strict=True)))  # noqa: E731
     return "\n".join([line(header)] + [line(r) for r in rows])
+
+
+def returns_stats(returns: pd.Series, risk_free: float = 0.0) -> dict:
+    """The same measures as `summarise`, from a daily net return series (e.g. a stitched walk-forward path)."""
+    rets = returns.dropna()
+    if rets.empty:
+        return {"start": None, "end": None, "total_return": np.nan, "cagr": np.nan,
+                "volatility": np.nan, "sharpe": np.nan, "max_drawdown": np.nan}
+    equity = (1 + rets).cumprod()
+    years = len(rets) / TRADING_DAYS
+    total = equity.iloc[-1] - 1
+    vol = rets.std() * np.sqrt(TRADING_DAYS)
+    return {
+        "start": rets.index[0].date().isoformat(),
+        "end": rets.index[-1].date().isoformat(),
+        "total_return": total,
+        "cagr": (1 + total) ** (1 / years) - 1,
+        "volatility": vol,
+        "sharpe": (rets.mean() * TRADING_DAYS - risk_free) / vol if vol > 0 else np.nan,
+        "max_drawdown": max_drawdown(pd.concat([pd.Series([1.0]), equity.reset_index(drop=True)])),
+    }

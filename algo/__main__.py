@@ -2,6 +2,7 @@
 Run a backtest from a config file:
 
     python -m algo run configs/min_variance_us10.yaml [--no-save]
+    python -m algo tune configs/top30_2014.yaml          (walk-forward tuning, see algo/walkforward.py)
 
 Fetches missing prices from Yahoo into the shared store, runs the strategy and
 its benchmarks through the same engine from the same first day, prints a
@@ -11,12 +12,14 @@ comparison and saves each run to data/algo/runs.db.
 from __future__ import annotations
 
 import argparse
+import sys
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
 import yaml
 
-from algo import metrics, runs
+from algo import metrics, runs, walkforward
 from algo.data import large_moves, load_panel
 from algo.engine import EngineConfig, run
 from algo.strategies import REGISTRY
@@ -94,15 +97,85 @@ def _large_moves_line(prices) -> str:
     return f"One-day moves over 25 % (check for unadjusted spin-offs or bad data): {listed}"
 
 
+def tune_config(path: Path, progress=None) -> str:
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    tuning = cfg["tuning"]
+    universe = cfg["universe"]
+    benchmark_tickers = [b["ticker"] for b in cfg.get("benchmarks", []) if "ticker" in b]
+    end = cfg.get("end") or date.today().isoformat()
+    panel = load_panel(list(dict.fromkeys(universe + benchmark_tickers)), tuning.get("start", cfg["start"]), end)
+
+    engine_cfg = EngineConfig(**cfg.get("engine", {}))
+    trading_cost = engine_cfg.cost_bps / 10_000
+    specs = {s["type"]: s for s in (cfg.get("strategies") or [cfg["strategy"]])}
+    grids = tuning["grids"]
+    lookbacks = [build_strategy(s, trading_cost).lookback for s in specs.values()]
+    lookbacks += [lb for g in grids.values() for lb in g.get("lookback", [])]
+    # Every grid point, the untuned settings and the benchmarks start trading on the same day.
+    engine_cfg = walkforward.with_first_decision(engine_cfg, max(lookbacks))
+    trading_starts = panel.prices.index[engine_cfg.first_decision + 1]
+    folds = walkforward.make_folds(panel.prices.index, trading_starts, int(tuning["first_test_year"]))
+    if not folds:
+        raise SystemExit("No test years: first_test_year is after the data ends.")
+
+    def build(spec):
+        return build_strategy(spec, trading_cost)
+
+    prices = panel.prices[universe]
+    wf_results, columns = [], {}
+    for kind, grid in grids.items():
+        if progress:
+            progress(f"{kind}: {len(walkforward.expand_grid(grid))} parameter sets over {len(prices)} days")
+        grid_runs = walkforward.run_grid(prices, build, specs.get(kind, {"type": kind}), grid, engine_cfg, progress)
+        wf = walkforward.walk_forward(kind, grid_runs, folds, engine_cfg.cost_bps)
+        wf_results.append(wf)
+        columns[f"{kind}_wf"] = wf.returns
+        best, best_rets = walkforward.hindsight_best(wf)
+        columns[f"{kind}_best"] = best_rets
+        if kind in specs:
+            columns[f"{kind}_cfg"] = walkforward.oos_slice(run(prices, build(specs[kind]), engine_cfg), folds)
+    for bench in cfg.get("benchmarks", []):
+        b = build_strategy(bench, trading_cost)
+        cols = [bench["ticker"]] if "ticker" in bench else universe
+        label = f"{b.name}_{bench['ticker']}" if "ticker" in bench else b.name
+        columns[label] = walkforward.oos_slice(run(panel.prices[cols], b, engine_cfg), folds)
+
+    table = pd.DataFrame({k: metrics.returns_stats(v) for k, v in columns.items()})
+    folds_df = walkforward.fold_table(wf_results)
+    hindsight = {wf.strategy: walkforward.hindsight_best(wf)[0] for wf in wf_results}
+    lines = [
+        f"{path.stem} walk-forward: train on all years before each test year, test {folds[0].test_year}"
+        f" to {folds[-1].test_year}, pick by Sharpe of daily net returns, cost {engine_cfg.cost_bps:g} bps per side.",
+        f"Trading starts {trading_starts.date()} for every run (longest look-back in the grid).",
+        "",
+        "Out-of-sample years only:",
+        metrics.format_table(table),
+        "",
+        "_wf = parameters picked on past years only (tradable). _cfg = the config's own settings, never tuned.",
+        "_best = the one parameter set that did best on the test years themselves (hindsight, not tradable):",
+        *[f"  {k}: " + ", ".join(f"{a}={v}" for a, v in p) for k, p in hindsight.items()],
+        "",
+        "Choice per test year:",
+        folds_df.to_string(index=False, formatters={"train_sharpe": "{:.2f}".format, "test_return": "{:+.1%}".format}),
+        "",
+        DISCLAIMER,
+    ]
+    return "\n".join(lines)
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(prog="python -m algo")
     sub = parser.add_subparsers(dest="command", required=True)
     p_run = sub.add_parser("run", help="run a backtest config")
     p_run.add_argument("config", type=Path)
     p_run.add_argument("--no-save", action="store_true")
+    p_tune = sub.add_parser("tune", help="walk-forward tuning of a config's `tuning` block")
+    p_tune.add_argument("config", type=Path)
     args = parser.parse_args(argv)
     if args.command == "run":
         print(run_config(args.config, save=not args.no_save))
+    elif args.command == "tune":
+        print(tune_config(args.config, progress=lambda m: print(m, file=sys.stderr, flush=True)))
 
 
 if __name__ == "__main__":

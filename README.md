@@ -114,8 +114,31 @@ does not always adjust for spin-offs (GE in 2023 and 2024, AT&T's WarnerMedia in
 an unadjusted spin-off shows up as a loss the holder never had. Check any listed day against
 the company's history before trusting a result.
 
+## Walk-forward tuning
+
+    python -m algo tune configs/top30_2014.yaml
+
+Tunes the look-back and the cost horizon (`holding_days`) of each strategy without
+peeking. For each test year from `first_test_year` on, every parameter set in the
+config's `tuning.grids` is scored on all earlier years (Sharpe of daily net returns), and
+the winner trades that year. The test years are stitched into one out-of-sample path.
+A change of parameters between years pays the cost of moving from one set's holdings to
+the other's.
+
+The report compares, on the test years only:
+
+| Column | Meaning |
+|---|---|
+| `<strategy>_wf` | Walk-forward: parameters picked on the past only. The honest number |
+| `<strategy>_cfg` | The config's own settings, never tuned |
+| `<strategy>_best` | The single parameter set that did best on the test years themselves. Not tradable: the gap to `_wf` is how much in-sample tuning flatters a backtest |
+| benchmarks | Equal weight and SPY over the same years |
+
+plus the parameters chosen for each year and their training Sharpe. Each grid point is
+simulated once over the whole period and the folds slice it, so the 9 + 9 grid for 30
+stocks takes 10 to 15 minutes.
+
 ## Next steps
 
-1. Walk-forward tuning: in-sample / out-of-sample split in the report.
-2. Risk parity, CVaR (LP) and robust mean-variance (SOCP).
-3. A local page to compare saved runs.
+1. Risk parity, CVaR (LP) and robust mean-variance (SOCP).
+2. A local page to compare saved runs.

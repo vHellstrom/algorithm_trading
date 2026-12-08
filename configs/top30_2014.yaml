@@ -70,3 +70,17 @@ engine:
   cost_bps: 10
   band: 0.01
   decide_every: 1
+
+# Walk-forward tuning: python -m algo tune configs/top30_2014.yaml
+# Every grid point is simulated once over the whole period (30 to 50 seconds each for 30
+# names, so 10 to 15 minutes in all), then each test year uses the parameters that did best on all earlier years.
+tuning:
+  start: "2013-01-02"      # an extra year of history so a 504-day look-back still trades from Jan 2015
+  first_test_year: 2018    # at least three years of training before the first choice
+  grids:
+    min_variance:
+      lookback: [126, 252, 504]
+      holding_days: [21, 63, 252]
+    max_sharpe:
+      lookback: [126, 252, 504]
+      holding_days: [1, 5, 21]
