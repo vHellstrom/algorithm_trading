@@ -13,6 +13,31 @@ from sklearn.covariance import LedoitWolf
 TRADING_DAYS = 252
 
 
+def cost_penalty(trading_cost: float, holding_days: float) -> float:
+    """
+    Turn a per-trade cost into an annual penalty per unit of turnover.
+
+    Paying `trading_cost` (0.001 = 0.1 % of traded value) on a position you hold
+    for `holding_days` costs about trading_cost * 252 / holding_days a year. That
+    puts the penalty in the same annual units as expected return and variance.
+    """
+    if holding_days <= 0:
+        raise ValueError("holding_days must be positive")
+    return trading_cost * TRADING_DAYS / holding_days
+
+
+def momentum_mu(history_returns: pd.DataFrame, skip_days: int = 21, shrinkage: float = 0.5) -> pd.Series:
+    """
+    Expected annual returns from 12-1 momentum: the mean daily return over the window,
+    leaving out the last `skip_days` (short-term reversal), shrunk toward the
+    cross-sectional average. Sample means are the noisiest input in portfolio
+    optimization; shrinkage of 0.5 halves every name's distance from the average.
+    """
+    window = history_returns.iloc[:-skip_days] if skip_days else history_returns
+    mu = window.mean() * TRADING_DAYS
+    return (1 - shrinkage) * mu + shrinkage * mu.mean()
+
+
 def ledoit_wolf_cov(returns: pd.DataFrame, annualise: bool = True) -> pd.DataFrame:
     """
     Ledoit-Wolf shrinkage of the sample covariance toward a scaled identity.
@@ -52,8 +77,92 @@ def min_variance(
         w_prev = prev.reindex(cov.index).fillna(0.0).to_numpy()
         objective = objective + turnover_penalty * cp.norm1(w - w_prev)
     problem = cp.Problem(cp.Minimize(objective), [cp.sum(w) == 1, w >= 0, w <= max_weight])
+    weights = np.clip(_solve(problem, w), 0, None)
+    return pd.Series(weights / weights.sum(), index=cov.index)
+
+
+def _solve(problem: cp.Problem, w: cp.Variable) -> np.ndarray:
     problem.solve(solver=cp.CLARABEL)
     if w.value is None or problem.status not in ("optimal", "optimal_inaccurate"):
         raise RuntimeError(f"Optimizer failed: {problem.status}")
-    weights = np.clip(w.value, 0, None)
+    return w.value
+
+
+def _best_capped_return(excess: np.ndarray, max_weight: float) -> float:
+    """Highest excess return a fully invested portfolio can reach under 0 <= w <= max_weight: fill the best first."""
+    best, left = 0.0, 1.0
+    for r in np.sort(excess)[::-1]:
+        take = min(max_weight, left)
+        best += take * r
+        left -= take
+        if left <= 1e-12:
+            break
+    return best
+
+
+def max_sharpe(
+    mu: pd.Series,
+    cov: pd.DataFrame,
+    prev: pd.Series | None = None,
+    max_weight: float = 1.0,
+    turnover_penalty: float = 0.0,
+    risk_free: float = 0.0,
+) -> pd.Series:
+    """
+    Long-only tangency portfolio, with an optional turnover penalty.
+
+    Step 1 is the classic convex reformulation (Cornuejols & Tutuncu): with
+    y = kappa * w,
+
+        min  y' S y   s.t.  (mu - rf)' y = 1,  sum(y) = kappa,  0 <= y <= max_weight * kappa
+
+    and w = y / kappa. Sharpe is not convex in w, so a turnover term can't be
+    added there. Step 2 switches to mean-variance utility with the risk aversion
+    gamma = mu'w* / w*'S w* at which the utility peaks exactly at the tangency
+    portfolio w*, and subtracts the cost:
+
+        max  mu' w - gamma/2 * w' S w - lambda * ||w - w_prev||_1   s.t. the same box
+
+    With lambda = 0 step 2 gives back w*. The quadratic term keeps the solution
+    moving smoothly as mu changes, where a linear objective would jump between
+    corners of the box on every small change in the estimate. If no asset has an
+    expected return above rf, there is no long-only tangency portfolio and the
+    function falls back to minimum variance. With a weight cap, "no portfolio
+    allowed by the box has an expected return above rf" is the test.
+    """
+    n = len(cov)
+    if max_weight * n < 1 - 1e-9:
+        raise ValueError(f"max_weight {max_weight} is infeasible for {n} assets.")
+    mu = mu.reindex(cov.index)
+    excess = mu.to_numpy() - risk_free
+    sigma = cov.to_numpy()
+    sigma = (sigma + sigma.T) / 2
+    if _best_capped_return(excess, max_weight) <= 1e-12:
+        return min_variance(cov, prev=prev, max_weight=max_weight, turnover_penalty=turnover_penalty)
+
+    y, kappa = cp.Variable(n), cp.Variable()
+    tangency = _solve(
+        cp.Problem(
+            cp.Minimize(cp.quad_form(y, cp.psd_wrap(sigma))),
+            [excess @ y == 1, cp.sum(y) == kappa, y >= 0, y <= max_weight * kappa, kappa >= 0],
+        ),
+        y,
+    )
+    w_star = np.clip(tangency, 0, None)
+    w_star = w_star / w_star.sum()
+    if turnover_penalty <= 0 or prev is None:
+        return pd.Series(w_star, index=cov.index)
+
+    # Risk aversion at which mean-variance utility peaks exactly at the tangency portfolio.
+    gamma = float(excess @ w_star) / float(w_star @ sigma @ w_star)
+    w_prev = prev.reindex(cov.index).fillna(0.0).to_numpy()
+    w = cp.Variable(n)
+    weights = _solve(
+        cp.Problem(
+            cp.Maximize(excess @ w - gamma / 2 * cp.quad_form(w, cp.psd_wrap(sigma)) - turnover_penalty * cp.norm1(w - w_prev)),
+            [cp.sum(w) == 1, w >= 0, w <= max_weight],
+        ),
+        w,
+    )
+    weights = np.clip(weights, 0, None)
     return pd.Series(weights / weights.sum(), index=cov.index)
