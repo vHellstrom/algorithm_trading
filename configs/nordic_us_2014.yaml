@@ -67,7 +67,9 @@ benchmarks:
 engine:
   initial_capital: 100000  # SEK
   cost_bps: 10             # commission, per side
-  fx_fee_bps: 25           # currency exchange fee on every buy and sell of a non-SEK stock. Set your broker's
+  fx_fee_bps: 8            # broker fee 0.10 %, but a currency account (valutakonto) keeps most trades in USD/EUR/DKK/NOK
+                           # without converting; 0.08 % per side is the blended estimate. Only net flows
+                           # between currencies really pay the fee, so this is on the cautious side.
   band: 0.01
   decide_every: 1
 
