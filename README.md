@@ -184,8 +184,9 @@ and `seed` can be set there too). It is a paired stationary block bootstrap
 - **p-value:** the chance of a gap at least this large if the true Sharpe ratios were
   equal, two-sided. Below 0.05 the verdict is "better" or "worse".
 
-Read it with care: with many strategies in one table, about one in 20 can pass by luck,
-and `_best` columns are chosen on the very years they are tested on.
+In `tune` only the tradable paths are tested (`_wf` columns and benchmarks): `_best` is chosen
+on the very years it is tested on, and `_cfg` is one point of the `_wf` grid. Fewer tests also
+means fewer lucky passes; with many strategies in one table, about one in 20 can pass by luck.
 
 ## Next steps
 

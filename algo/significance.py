@@ -13,9 +13,8 @@ Why this design:
   (the "no difference" world), two-sided.
 
 Limits: one test per strategy, no correction for running several (with 6 tests
-at 5 %, about a 26 % chance that at least one looks significant by luck), and a
-`_best` (hindsight) column is chosen on the same years it is tested on, so its
-p-value is too optimistic.
+at 5 %, about a 26 % chance that at least one looks significant by luck). `tune`
+therefore tests only the tradable `_wf` paths and the benchmarks.
 """
 
 from __future__ import annotations
@@ -90,7 +89,7 @@ def format_sharpe_table(table: pd.DataFrame, benchmark: str, block_days: float, 
         f"Sharpe gap vs {benchmark} (paired block bootstrap, {n_boot} resamples, blocks of ~{block_days:g} days):",
         out.to_string(),
         ("p_value = chance of a gap this large if the true Sharpe ratios were equal. Several tests at once: expect"
-         " one false 'better' or 'worse' in about 20 tests; _best columns are picked with hindsight, so read them as optimistic."),
+         " one false 'better' or 'worse' in about 20 tests."),
     ])
 
 

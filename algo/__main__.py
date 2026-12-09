@@ -199,7 +199,8 @@ def tune_config(path: Path, progress=None) -> str:
         "",
         "Choice per test year:",
         folds_df.to_string(index=False, formatters={"train_sharpe": "{:.2f}".format, "test_return": "{:+.1%}".format}),
-        *_significance_lines(cfg, columns),
+        # Only the tradable paths: _best is hindsight and _cfg is a fixed setting already inside the _wf grid.
+        *_significance_lines(cfg, {k: v for k, v in columns.items() if not k.endswith(("_best", "_cfg"))}),
         "",
         DISCLAIMER,
     ]
