@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
-from algo import metrics, runs, significance, walkforward
+from algo import metrics, runs, signals, significance, walkforward
 from algo.data import large_moves, load_panel
 from algo.engine import EngineConfig, run
 from algo.strategies import REGISTRY
@@ -207,6 +207,44 @@ def tune_config(path: Path, progress=None) -> str:
     return "\n".join(lines)
 
 
+DEFAULT_SIGNALS = [(252, 21), (126, 21), (21, 0)]
+
+
+def signal_config(path: Path) -> str:
+    """Monthly IC and top-minus-bottom tests of momentum on the config's universe (algo.signals)."""
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    universe = cfg["universe"]
+    tuning = cfg.get("tuning", {})
+    end = cfg.get("end") or date.today().isoformat()
+    panel = _load(cfg, tuning.get("start", cfg["start"]), end)
+    prices = panel.prices[universe]
+    split = tuning.get("first_test_year")
+    specs = (cfg.get("signal_test") or {}).get("signals") or DEFAULT_SIGNALS
+    results = {}
+    for lookback, skip in specs:
+        months, skip_months = round(lookback / 21), round(skip / 21)
+        label = f"{months}-{skip_months} momentum" if lookback > 21 else f"{months}-month return"
+        results[label] = signals.monthly_stats(signals.monthly_panel(prices, int(lookback), int(skip)))
+    first = next(iter(results))
+    yearly = signals.by_year(results[first])
+    lines = [
+        f"{path.stem}: {len(universe)} stocks, prices {prices.index[0].date()} to {prices.index[-1].date()} in {panel.base_currency}."
+        " Each month end, stocks are scored on past returns and compared with their next-month return.",
+        "",
+        signals.format_report(results, int(split) if split else None),
+        "",
+        "mean IC = average rank correlation between score and next-month return (0 = no information; positive = high scores did better).",
+        "IC t and spread t: |t| above about 2 is unlikely to be luck. top-bottom /yr = top third minus bottom third, before costs.",
+        "1-month return is the short-term reversal check: a negative IC there means last month's winners tended to fall back.",
+        "",
+        f"By year, {first}:",
+        yearly.to_string(formatters={"mean_ic": "{:+.3f}".format, "hit_rate": "{:.0%}".format, "spread_yr": "{:+.1%}".format}),
+        "",
+        DISCLAIMER,
+    ]
+    return "\n".join(lines)
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(prog="python -m algo")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -215,11 +253,15 @@ def main(argv=None) -> None:
     p_run.add_argument("--no-save", action="store_true")
     p_tune = sub.add_parser("tune", help="walk-forward tuning of a config's `tuning` block")
     p_tune.add_argument("config", type=Path)
+    p_signal = sub.add_parser("signal", help="does momentum predict next month's returns in a config's universe?")
+    p_signal.add_argument("config", type=Path)
     args = parser.parse_args(argv)
     if args.command == "run":
         print(run_config(args.config, save=not args.no_save))
     elif args.command == "tune":
         print(tune_config(args.config, progress=lambda m: print(m, file=sys.stderr, flush=True)))
+    elif args.command == "signal":
+        print(signal_config(args.config))
 
 
 if __name__ == "__main__":
