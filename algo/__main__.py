@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
-from algo import metrics, runs, walkforward
+from algo import metrics, runs, significance, walkforward
 from algo.data import large_moves, load_panel
 from algo.engine import EngineConfig, run
 from algo.strategies import REGISTRY
@@ -108,6 +108,7 @@ def run_config(path: Path, save: bool = True) -> str:
         _large_moves_line(panel.prices[universe]),
         "",
         metrics.format_table(table),
+        *_significance_lines(cfg, {r.strategy: metrics.invested_period(r).pct_change().dropna() for r in results}),
         "",
         _cost_line(engine_cfg, cfg, trading_cost)
         + "; ".join(f"{s.name} penalty {s.penalty:.4f}/yr per unit turnover" for s in strategies if hasattr(s, "penalty")),
@@ -121,6 +122,16 @@ def run_config(path: Path, save: bool = True) -> str:
         DISCLAIMER,
     ]
     return "\n".join(lines)
+
+
+def _significance_lines(cfg: dict, columns: dict) -> list[str]:
+    opts = cfg.get("significance") or {}
+    bench = significance.pick_benchmark(columns, opts.get("benchmark"))
+    if bench is None or len(columns) < 2:
+        return []
+    n_boot, block = int(opts.get("n_boot", 2000)), float(opts.get("block_days", 21))
+    table = significance.sharpe_table(columns, bench, n_boot=n_boot, block_days=block, seed=int(opts.get("seed", 0)))
+    return ["", significance.format_sharpe_table(table, bench, block, n_boot)]
 
 
 def _large_moves_line(prices) -> str:
@@ -188,6 +199,8 @@ def tune_config(path: Path, progress=None) -> str:
         "",
         "Choice per test year:",
         folds_df.to_string(index=False, formatters={"train_sharpe": "{:.2f}".format, "test_return": "{:+.1%}".format}),
+        # Only the tradable paths: _best is hindsight and _cfg is a fixed setting already inside the _wf grid.
+        *_significance_lines(cfg, {k: v for k, v in columns.items() if not k.endswith(("_best", "_cfg"))}),
         "",
         DISCLAIMER,
     ]
