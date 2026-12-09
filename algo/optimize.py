@@ -218,3 +218,75 @@ def risk_contributions(weights: pd.Series, cov: pd.DataFrame) -> pd.Series:
     w = weights.reindex(cov.index).to_numpy()
     contrib = w * (cov.to_numpy() @ w)
     return pd.Series(contrib / contrib.sum(), index=cov.index)
+
+
+def implied_returns(cov: pd.DataFrame, weights: pd.Series, risk_aversion: float) -> pd.Series:
+    """
+    Reverse optimization: the expected returns under which `weights` is the
+    mean-variance optimum for an investor with this risk aversion, pi = delta * S w.
+    Black-Litterman's prior.
+    """
+    w = weights.reindex(cov.index).fillna(0.0).to_numpy()
+    return pd.Series(risk_aversion * cov.to_numpy() @ w, index=cov.index)
+
+
+def black_litterman(
+    prior: pd.Series,
+    cov: pd.DataFrame,
+    views: pd.Series,
+    confidence: float = 1.0,
+    tau: float = 0.05,
+) -> tuple[pd.Series, pd.DataFrame]:
+    """
+    Posterior expected returns and covariance (Black & Litterman 1992, in the form of
+    He & Litterman 1999) for one absolute view per asset, P = I:
+
+        mu  = [(tau S)^-1 + Omega^-1]^-1 [(tau S)^-1 pi + Omega^-1 q]
+        S_post = S + [(tau S)^-1 + Omega^-1]^-1
+
+    with view uncertainty Omega = diag(tau S) / confidence. Confidence 1 trusts each
+    view as much as the prior on that asset; 0 ignores the views (mu = pi), a large
+    value follows them. Because Omega is scaled by each asset's own variance, a
+    volatile stock needs a stronger signal to move as far.
+    """
+    idx = cov.index
+    sigma = cov.to_numpy()
+    sigma = (sigma + sigma.T) / 2
+    pi = prior.reindex(idx).to_numpy()
+    q = views.reindex(idx).to_numpy()
+    prior_prec = np.linalg.inv(tau * sigma)
+    if confidence <= 0:
+        post_cov = tau * sigma
+        mu = pi
+    else:
+        omega_inv = np.diag(confidence / (tau * np.diag(sigma)))
+        post_cov = np.linalg.inv(prior_prec + omega_inv)
+        mu = post_cov @ (prior_prec @ pi + omega_inv @ q)
+    return pd.Series(mu, index=idx), pd.DataFrame(sigma + post_cov, index=idx, columns=idx)
+
+
+def mean_variance(
+    mu: pd.Series,
+    cov: pd.DataFrame,
+    risk_aversion: float,
+    prev: pd.Series | None = None,
+    max_weight: float = 1.0,
+    turnover_penalty: float = 0.0,
+) -> pd.Series:
+    """
+    Long-only, fully invested mean-variance utility with an L1 turnover penalty:
+
+        max  mu' w - delta/2 * w' S w - lambda * ||w - w_prev||_1
+        s.t. sum(w) = 1, 0 <= w_i <= max_weight
+    """
+    n = len(cov)
+    if max_weight * n < 1 - 1e-9:
+        raise ValueError(f"max_weight {max_weight} is infeasible for {n} assets.")
+    sigma = cov.to_numpy()
+    sigma = (sigma + sigma.T) / 2
+    w = cp.Variable(n)
+    objective = mu.reindex(cov.index).to_numpy() @ w - risk_aversion / 2 * cp.quad_form(w, cp.psd_wrap(sigma))
+    if turnover_penalty > 0 and prev is not None:
+        objective = objective - turnover_penalty * cp.norm1(w - prev.reindex(cov.index).fillna(0.0).to_numpy())
+    weights = np.clip(_solve(cp.Problem(cp.Maximize(objective), [cp.sum(w) == 1, w >= 0, w <= max_weight]), w), 0, None)
+    return pd.Series(weights / weights.sum(), index=cov.index)
