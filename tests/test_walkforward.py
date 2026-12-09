@@ -84,4 +84,5 @@ def test_tune_end_to_end(tmp_path, monkeypatch):
     for word in ("min_variance_wf", "min_variance_best", "min_variance_cfg", "risk_parity_wf", "risk_parity_cfg", "buy_and_hold_SPY"):
         assert word in report
     assert "2019" in report and "2020" in report
+    assert "Sharpe gap vs equal_weight" in report and "min_variance_wf" in report.split("Sharpe gap")[1]
     assert report.rstrip().endswith("not financial advice.")

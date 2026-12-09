@@ -28,6 +28,7 @@ def test_run_config_end_to_end(tmp_path, monkeypatch, isolated_data):
     assert "min_variance" in report and "max_sharpe" in report and "buy_and_hold_SPY" in report
     assert "Trading cost 10 bps" in report
     assert "EEE after 2020-06-30" in report
+    assert "Sharpe gap vs equal_weight" in report
     assert report.rstrip().endswith("not financial advice.")
     with sqlite3.connect(isolated_data / "algo" / "runs.db") as conn:
         assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 4

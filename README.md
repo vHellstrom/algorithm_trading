@@ -36,6 +36,7 @@ The price code in `core/` is copied from finance_hub (see `core/VENDORED.md`). S
 | `algo/optimize.py` | The models: Ledoit-Wolf covariance, long-only min variance and max Sharpe with a weight cap and an L1 turnover penalty, momentum return estimate (cvxpy) |
 | `algo/engine.py` | The only place that trades: decisions at the close of t fill at the close of t+1, costs in bps per side, a no-trade band |
 | `algo/metrics.py` | CAGR, volatility, Sharpe, max drawdown, turnover and costs, measured from the first trade |
+| `algo/significance.py` | Bootstrap test of each Sharpe gap against a benchmark |
 | `algo/runs.py` | Saves config, git commit, equity, weights and trades per run |
 | `configs/*.yaml` | One file per backtest |
 
@@ -167,6 +168,24 @@ The report compares, on the test years only:
 plus the parameters chosen for each year and their training Sharpe. Each grid point is
 simulated once over the whole period and the folds slice it, so the 9 + 9 grid for 30
 stocks takes 10 to 15 minutes.
+
+## Is a Sharpe gap real? (`algo/significance.py`)
+
+Both `run` and `tune` end with a table that tests each strategy's Sharpe ratio against
+equal weight (set another with `significance: {benchmark: <name>}`; `n_boot`, `block_days`
+and `seed` can be set there too). It is a paired stationary block bootstrap
+(Politis and Romano 1994, used for Sharpe gaps by Ledoit and Wolf 2008):
+
+- **Paired:** both return series are resampled on the same days. Strategies holding the
+  same stocks move together, so the gap between them is far less uncertain than either
+  Sharpe ratio alone (about plus or minus 0.3 over 9 years).
+- **Blocks of about 21 days with random length** keep volatility clustering, which
+  resampling single days would break.
+- **p-value:** the chance of a gap at least this large if the true Sharpe ratios were
+  equal, two-sided. Below 0.05 the verdict is "better" or "worse".
+
+Read it with care: with many strategies in one table, about one in 20 can pass by luck,
+and `_best` columns are chosen on the very years they are tested on.
 
 ## Next steps
 
