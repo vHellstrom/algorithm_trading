@@ -32,8 +32,8 @@ The price code in `core/` is copied from finance_hub (see `core/VENDORED.md`). S
 |---|---|
 | `core/prices/` | Yahoo download and the shared SQLite price store (vendored, don't edit here) |
 | `algo/data.py` | Builds a panel of total-return prices (close + reinvested dividends), one calendar, short gaps forward-filled, long gaps refused |
-| `algo/strategies/` | A strategy maps history up to day t to target weights. `min_variance`, `max_sharpe`, `risk_parity`, `equal_weight`, `buy_and_hold` |
-| `algo/optimize.py` | The models: Ledoit-Wolf covariance, long-only min variance and max Sharpe with a weight cap and an L1 turnover penalty, momentum return estimate (cvxpy) |
+| `algo/strategies/` | A strategy maps history up to day t to target weights. `min_variance`, `max_sharpe`, `risk_parity`, `black_litterman`, `equal_weight`, `buy_and_hold` |
+| `algo/optimize.py` | The models: Ledoit-Wolf covariance, long-only min variance and max Sharpe with a weight cap and an L1 turnover penalty, momentum return estimate, risk parity, Black-Litterman posterior and mean-variance (cvxpy) |
 | `algo/engine.py` | The only place that trades: decisions at the close of t fill at the close of t+1, costs in bps per side, a no-trade band |
 | `algo/metrics.py` | CAGR, volatility, Sharpe, max drawdown, turnover and costs, measured from the first trade |
 | `algo/significance.py` | Bootstrap test of each Sharpe gap against a benchmark |
@@ -75,6 +75,26 @@ It sits between equal weight (equal capital) and minimum variance (least total r
 weight cap and no turnover penalty: a cap would break the equal contributions, and the
 solution moves only as fast as the covariance, so the no-trade band is enough. The only
 tuned parameter is the look-back.
+
+## Fourth strategy: Black-Litterman
+
+Max-Sharpe and 1/N tied on the Nordic and US universe: the momentum estimates are too
+noisy to beat simply holding everything. Black-Litterman (1992) starts from a portfolio
+you trust and moves away from it only as far as the views are believed.
+
+- **Prior:** the returns under which 1/N is the mean-variance optimum, pi = delta * S * 1/N
+  with delta = 2.5. The textbook prior uses market-cap weights; there is no point-in-time
+  market-cap history here, and 1/N is the portfolio to beat.
+- **Views:** 12-1 momentum, one view per stock (P = I), unshrunk, because the model does the
+  shrinking. Uncertainty Omega = diag(tau * S) / `view_confidence`, tau = 0.05
+  (He and Litterman 1999). For uncorrelated stocks the posterior is simply
+  (pi + c * q) / (1 + c): c = 1 goes halfway from the prior to the view.
+- **Portfolio:** mean-variance on the posterior mean and covariance, the same 10 % cap and
+  turnover penalty as max-Sharpe. The risk aversion is delta / (1 + tau), so that with
+  `view_confidence: 0` the result is exactly 1/N.
+
+`view_confidence` is the dial between 1/N (0) and a momentum portfolio (large values);
+both configs tune it over 0.1, 0.5 and 2.0.
 
 ## Trading cost and the turnover penalty
 

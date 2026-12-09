@@ -60,6 +60,11 @@ strategies:
     mu_shrinkage: 0.5
   - type: risk_parity    # equal risk contribution, no cap or penalty needed
     lookback: 252
+  - type: black_litterman  # 1/N prior, momentum views; confidence 0 gives back exactly 1/N
+    lookback: 252
+    max_weight: 0.10
+    holding_days: 1
+    view_confidence: 0.5
 
 benchmarks:
   - type: equal_weight
@@ -88,3 +93,6 @@ tuning:
       holding_days: [1, 5, 21]
     risk_parity:
       lookback: [126, 252, 504]
+    black_litterman:
+      lookback: [252, 504]
+      view_confidence: [0.1, 0.5, 2.0]

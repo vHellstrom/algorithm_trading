@@ -20,10 +20,12 @@ class Strategy(Protocol):
 
 
 from .basic import BuyAndHold, EqualWeight  # noqa: E402
+from .black_litterman import BlackLitterman  # noqa: E402
 from .max_sharpe import MaxSharpe  # noqa: E402
 from .min_variance import MinVariance  # noqa: E402
 from .risk_parity import RiskParity  # noqa: E402
 
-REGISTRY = {"equal_weight": EqualWeight, "buy_and_hold": BuyAndHold, "min_variance": MinVariance, "max_sharpe": MaxSharpe, "risk_parity": RiskParity}
+REGISTRY = {"equal_weight": EqualWeight, "buy_and_hold": BuyAndHold, "min_variance": MinVariance, "max_sharpe": MaxSharpe, "risk_parity": RiskParity,
+            "black_litterman": BlackLitterman}
 
-__all__ = ["Strategy", "EqualWeight", "BuyAndHold", "MinVariance", "MaxSharpe", "RiskParity", "REGISTRY"]
+__all__ = ["Strategy", "EqualWeight", "BuyAndHold", "MinVariance", "MaxSharpe", "RiskParity", "BlackLitterman", "REGISTRY"]

@@ -59,6 +59,12 @@ strategies:
   - type: risk_parity
     lookback: 504
     return_freq: weekly
+  - type: black_litterman  # 1/N prior, momentum views; confidence 0 gives back exactly 1/N
+    lookback: 504
+    return_freq: weekly
+    max_weight: 0.10
+    holding_days: 1
+    view_confidence: 0.5
 
 benchmarks:
   - type: equal_weight
@@ -84,3 +90,6 @@ tuning:
       holding_days: [1, 5]
     risk_parity:
       lookback: [252, 504]
+    black_litterman:
+      lookback: [252, 504]
+      view_confidence: [0.1, 0.5, 2.0]
