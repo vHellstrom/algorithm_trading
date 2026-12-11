@@ -106,3 +106,35 @@ def test_mixed_currency_config_end_to_end(tmp_path, monkeypatch):
     assert "currency SEK (converted from SEK, USD)" in report
     assert "+ 25 bps currency fee" in report
     assert "risk_parity" in report and "min_variance" in report
+
+
+def download_with_gaps(ticker, start, end):
+    if ticker == "GONE":
+        return pd.DataFrame(columns=["Close", "Adj Close", "Volume", "Dividends"]), {}
+    return download_with_fx(ticker, start, end)
+
+
+def test_drop_unusable_leaves_out_late_and_missing_tickers():
+    panel = load_panel(["AAA", "LATE", "GONE", "BBB.ST"], "2021-01-04", "2021-12-31",
+                       download=download_with_gaps, base_currency="SEK", drop_unusable=True)
+    assert list(panel.prices.columns) == ["AAA", "BBB.ST"]
+    assert set(panel.dropped) == {"LATE", "GONE"}
+    assert panel.dropped["LATE"].startswith("first price 2021-04")
+    assert panel.dropped["GONE"].startswith("no data")
+    with pytest.raises(PanelError):
+        load_panel(["AAA", "GONE"], "2021-01-04", "2021-12-31", download=download_with_gaps, base_currency="SEK")
+
+
+def test_run_with_drop_unusable_reports_what_was_left_out(tmp_path, monkeypatch, isolated_data):
+    from core.prices import fetch
+    monkeypatch.setattr(fetch, "_download_history", download_with_gaps)
+    config = tmp_path / "mine.yaml"
+    config.write_text(
+        "start: '2021-01-04'\nend: '2022-06-30'\nbase_currency: SEK\ndrop_unusable: true\n"
+        "universe: [AAA, LATE, GONE, BBB.ST, CCC.ST]\n"
+        "strategies:\n  - {type: risk_parity, lookback: 60}\nbenchmarks:\n  - {type: equal_weight}\n",
+        encoding="utf-8",
+    )
+    report = cli.run_config(config, save=False)
+    assert "Left out (2" in report and "LATE first price" in report and "GONE no data" in report
+    assert "3 tickers" in report

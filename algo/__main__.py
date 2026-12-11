@@ -69,10 +69,29 @@ def _cost_line(engine_cfg: EngineConfig, cfg: dict, trading_cost: float) -> str:
 
 
 def _load(cfg: dict, start, end):
+    """
+    The panel for a config. With `drop_unusable: true` in the config, tickers without
+    usable history are left out: `cfg["universe"]` is narrowed to what loaded and the
+    reasons are kept in `cfg["_dropped"]` for the report.
+    """
     universe = cfg["universe"]
     benchmark_tickers = [b["ticker"] for b in cfg.get("benchmarks", []) if "ticker" in b]
-    return load_panel(list(dict.fromkeys(universe + benchmark_tickers)), start, end,
-                      base_currency=cfg.get("base_currency"))
+    panel = load_panel(list(dict.fromkeys(universe + benchmark_tickers)), start, end,
+                       base_currency=cfg.get("base_currency"), drop_unusable=bool(cfg.get("drop_unusable")))
+    lost_benchmarks = [t for t in benchmark_tickers if t in panel.dropped]
+    if lost_benchmarks:
+        raise SystemExit(f"Benchmark tickers without usable data: {lost_benchmarks}")
+    cfg["universe"] = [t for t in universe if t not in panel.dropped]
+    cfg["_dropped"] = dict(panel.dropped)
+    return panel
+
+
+def _dropped_lines(cfg: dict) -> list[str]:
+    dropped = cfg.get("_dropped") or {}
+    if not dropped:
+        return []
+    return [f"Left out ({len(dropped)}, no usable history from the start date): "
+            + ", ".join(f"{t} {why}" for t, why in dropped.items())]
 
 
 def run_config(path: Path, save: bool = True) -> str:
@@ -80,6 +99,7 @@ def run_config(path: Path, save: bool = True) -> str:
     universe = cfg["universe"]
     end = cfg.get("end") or date.today().isoformat()
     panel = _load(cfg, cfg["start"], end)
+    universe = cfg["universe"]  # narrowed if drop_unusable left tickers out
     engine_cfg, trading_cost = engine_config(cfg, panel)
     specs = cfg.get("strategies") or [cfg["strategy"]]
     strategies = [build_strategy(s, trading_cost) for s in specs]
@@ -106,6 +126,7 @@ def run_config(path: Path, save: bool = True) -> str:
         "Exits (prices stop, sold at the last price): "
         + (", ".join(f"{t} after {d.date()}" for t, d in panel.exits.items()) or "none"),
         _large_moves_line(panel.prices[universe]),
+        *_dropped_lines(cfg),
         "",
         metrics.format_table(table),
         *_significance_lines(cfg, {r.strategy: metrics.invested_period(r).pct_change().dropna() for r in results}),
@@ -148,6 +169,7 @@ def tune_config(path: Path, progress=None) -> str:
     universe = cfg["universe"]
     end = cfg.get("end") or date.today().isoformat()
     panel = _load(cfg, tuning.get("start", cfg["start"]), end)
+    universe = cfg["universe"]  # narrowed if drop_unusable left tickers out
     engine_cfg, trading_cost = engine_config(cfg, panel)
     specs = {s["type"]: s for s in (cfg.get("strategies") or [cfg["strategy"]])}
     grids = tuning["grids"]
@@ -189,6 +211,7 @@ def tune_config(path: Path, progress=None) -> str:
         f"{path.stem} walk-forward: train on all years before each test year, test {folds[0].test_year}"
         f" to {folds[-1].test_year}, pick by Sharpe of daily net returns, cost {trading_cost * 10_000:.1f} bps per side on average.",
         f"Trading starts {trading_starts.date()} for every run (longest look-back in the grid).",
+        *_dropped_lines(cfg),
         "",
         "Out-of-sample years only:",
         metrics.format_table(table),
@@ -217,6 +240,7 @@ def signal_config(path: Path) -> str:
     tuning = cfg.get("tuning", {})
     end = cfg.get("end") or date.today().isoformat()
     panel = _load(cfg, tuning.get("start", cfg["start"]), end)
+    universe = cfg["universe"]  # narrowed if drop_unusable left tickers out
     prices = panel.prices[universe]
     split = tuning.get("first_test_year")
     specs = (cfg.get("signal_test") or {}).get("signals") or DEFAULT_SIGNALS
@@ -244,6 +268,7 @@ def signal_config(path: Path) -> str:
     lines = [
         f"{path.stem}: {len(universe)} stocks, prices {prices.index[0].date()} to {prices.index[-1].date()} in {panel.base_currency}."
         " Each month end, stocks are scored on past returns and compared with their next-month return.",
+        *_dropped_lines(cfg),
         "",
         signals.format_report(results, int(split) if split else None),
         "",
