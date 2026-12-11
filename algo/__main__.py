@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
-from algo import metrics, runs, signals, significance, walkforward
+from algo import fundamentals, metrics, runs, signals, significance, walkforward
 from algo.data import large_moves, load_panel
 from algo.engine import EngineConfig, run
 from algo.strategies import REGISTRY
@@ -225,8 +225,22 @@ def signal_config(path: Path) -> str:
         months, skip_months = round(lookback / 21), round(skip / 21)
         label = f"{months}-{skip_months} momentum" if lookback > 21 else f"{months}-month return"
         results[label] = signals.monthly_stats(signals.monthly_panel(prices, int(lookback), int(skip)))
-    first = next(iter(results))
-    yearly = signals.by_year(results[first])
+    quality_line = None
+    facts = fundamentals.load(universe)
+    if len(facts) >= signals.MIN_STOCKS:
+        ends = signals.month_ends(prices.index)
+        tables = {t: fundamentals.ratios(fundamentals.annual_table(f)) for t, f in facts.items()}
+        frames = fundamentals.point_in_time(tables, ends)
+        composite = fundamentals.quality_scores(frames)
+        results["quality (composite)"] = signals.monthly_stats(signals.scores_panel(prices, composite))
+        for name, frame in frames.items():
+            results[f"  {name}"] = signals.monthly_stats(signals.scores_panel(prices, frame))
+        scored = composite.notna().sum(axis=1)
+        quality_line = (f"Quality: SEC 10-K figures for {len(facts)} of {len(universe)} stocks, each used from the day after"
+                        f" it was filed; a typical month scores {int(scored[scored > 0].median())} stocks.")
+    elif facts:
+        quality_line = f"Quality: only {len(facts)} stocks have SEC figures (need {signals.MIN_STOCKS}); run `python -m algo fundamentals {path}`."
+    yearly_for = [next(iter(results))] + (["quality (composite)"] if "quality (composite)" in results else [])
     lines = [
         f"{path.stem}: {len(universe)} stocks, prices {prices.index[0].date()} to {prices.index[-1].date()} in {panel.base_currency}."
         " Each month end, stocks are scored on past returns and compared with their next-month return.",
@@ -236,12 +250,28 @@ def signal_config(path: Path) -> str:
         "mean IC = average rank correlation between score and next-month return (0 = no information; positive = high scores did better).",
         "IC t and spread t: |t| above about 2 is unlikely to be luck. top-bottom /yr = top third minus bottom third, before costs.",
         "1-month return is the short-term reversal check: a negative IC there means last month's winners tended to fall back.",
-        "",
-        f"By year, {first}:",
-        yearly.to_string(formatters={"mean_ic": "{:+.3f}".format, "hit_rate": "{:.0%}".format, "spread_yr": "{:+.1%}".format}),
+        *([quality_line] if quality_line else []),
+        *[part for label in yearly_for for part in (
+            "", f"By year, {label}:",
+            signals.by_year(results[label]).to_string(
+                formatters={"mean_ic": "{:+.3f}".format, "hit_rate": "{:.0%}".format, "spread_yr": "{:+.1%}".format}))],
         "",
         DISCLAIMER,
     ]
+    return "\n".join(lines)
+
+
+def fundamentals_config(path: Path) -> str:
+    """Download SEC company facts for a config's universe (needs SEC_USER_AGENT)."""
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    ciks = (cfg.get("fundamentals") or {}).get("cik")
+    status = fundamentals.fetch(cfg["universe"], ciks=ciks, progress=lambda m: print(m, file=sys.stderr, flush=True))
+    ok = sum(v == "ok" for v in status.values())
+    missing = {t: v for t, v in status.items() if v != "ok"}
+    lines = [f"SEC company facts: {ok} of {len(status)} stocks saved to {fundamentals.fundamentals_dir()}."]
+    lines += [f"  {t}: {v}" for t, v in missing.items()]
+    if missing:
+        lines.append("Non-US companies file no 10-K, so they have no SEC figures; the quality test uses the rest.")
     return "\n".join(lines)
 
 
@@ -255,6 +285,8 @@ def main(argv=None) -> None:
     p_tune.add_argument("config", type=Path)
     p_signal = sub.add_parser("signal", help="does momentum predict next month's returns in a config's universe?")
     p_signal.add_argument("config", type=Path)
+    p_fund = sub.add_parser("fundamentals", help="download SEC 10-K figures for a config's universe (set SEC_USER_AGENT)")
+    p_fund.add_argument("config", type=Path)
     args = parser.parse_args(argv)
     if args.command == "run":
         print(run_config(args.config, save=not args.no_save))
@@ -262,6 +294,8 @@ def main(argv=None) -> None:
         print(tune_config(args.config, progress=lambda m: print(m, file=sys.stderr, flush=True)))
     elif args.command == "signal":
         print(signal_config(args.config))
+    elif args.command == "fundamentals":
+        print(fundamentals_config(args.config))
 
 
 if __name__ == "__main__":

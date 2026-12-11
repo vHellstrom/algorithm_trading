@@ -43,9 +43,18 @@ def momentum_scores(prices: pd.DataFrame, lookback: int, skip: int) -> pd.DataFr
 
 
 def monthly_panel(prices: pd.DataFrame, lookback: int, skip: int) -> pd.DataFrame:
-    """Long table: one row per (month end, stock) with its score and next-month return."""
+    """Long table: one row per (month end, stock) with its momentum score and next-month return."""
     ends = month_ends(prices.index)
-    scores = momentum_scores(prices, lookback, skip).loc[ends]
+    return scores_panel(prices, momentum_scores(prices, lookback, skip).loc[ends])
+
+
+def scores_panel(prices: pd.DataFrame, scores: pd.DataFrame) -> pd.DataFrame:
+    """
+    The same long table for any score known at month ends (rows: the month ends of
+    `prices`, columns: tickers). The caller makes sure a score at t uses nothing after t.
+    """
+    ends = month_ends(prices.index)
+    scores = scores.reindex(index=ends, columns=prices.columns)
     held = prices.ffill()  # an exit keeps its last price, so its final month counts
     start = prices.loc[ends]
     nxt = held.loc[ends].shift(-1)
@@ -64,14 +73,16 @@ def monthly_stats(rows: pd.DataFrame) -> pd.DataFrame:
     """One row per month: IC, top-minus-bottom-third return, number of stocks."""
     out = {}
     for date, g in rows.groupby(level="date"):
-        if len(g) < MIN_STOCKS:
-            continue
+        if len(g) < MIN_STOCKS or g["score"].nunique() < 2:
+            continue  # too few stocks, or a score that doesn't tell them apart
         ranks = g["score"].rank()
         ic = ranks.corr(g["fwd"].rank())
         third = len(g) // 3
         order = g.sort_values("score")
         spread = order["fwd"].iloc[-third:].mean() - order["fwd"].iloc[:third].mean()
         out[date] = {"ic": ic, "spread": spread, "stocks": len(g)}
+    if not out:
+        return pd.DataFrame(columns=["ic", "spread", "stocks"], index=pd.DatetimeIndex([]), dtype=float)
     return pd.DataFrame(out).T
 
 
@@ -101,6 +112,8 @@ def by_year(monthly: pd.DataFrame) -> pd.DataFrame:
 def format_report(results: dict[str, pd.DataFrame], split_year: int | None) -> str:
     """`results` maps a signal label to its monthly_stats table."""
     def fmt(d: dict) -> list[str]:
+        if not d["months"]:
+            return ["0", "n/a", "n/a", "n/a", "n/a", "n/a"]
         return [str(d["months"]), f"{d['mean_ic']:+.3f}", f"{d['ic_t']:+.1f}", f"{d['hit_rate']:.0%}",
                 f"{d['spread_yr']:+.1%}", f"{d['spread_t']:+.1f}"]
 
