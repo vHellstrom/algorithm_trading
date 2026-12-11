@@ -167,6 +167,15 @@ does not always adjust for spin-offs (GE in 2023 and 2024, AT&T's WarnerMedia in
 an unadjusted spin-off shows up as a loss the holder never had. Check any listed day against
 the company's history before trusting a result.
 
+### A universe picked today (`drop_unusable: true`)
+
+A fixed historical universe should fail loudly when a ticker is missing or starts late,
+so by default it does. For a list chosen today, such as your current holdings, recent
+listings are expected: with `drop_unusable: true` they are left out and the report lists
+them ("Left out (n, ...)"). Keep such a config under `data/` (gitignored) when it lists
+real holdings, and read its results as a comparison between strategies on the same names:
+the names themselves were picked with hindsight.
+
 ## Walk-forward tuning
 
     python -m algo tune configs/top30_2014.yaml

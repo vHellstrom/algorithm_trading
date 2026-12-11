@@ -32,6 +32,7 @@ class Panel:
     currencies: dict[str, str]
     exits: dict[str, pd.Timestamp] = field(default_factory=dict)  # last trading day of tickers that stopped
     base_currency: str = ""       # the currency `prices` is in
+    dropped: dict[str, str] = field(default_factory=dict)  # ticker -> why it was left out (drop_unusable only)
 
     @property
     def returns(self) -> pd.DataFrame:
@@ -120,6 +121,7 @@ def load_panel(
     db_path: Path | str | None = None,
     download=None,
     base_currency: str | None = None,
+    drop_unusable: bool = False,
 ) -> Panel:
     """
     Fetch (or read from the store) every ticker and build the panel.
@@ -129,20 +131,36 @@ def load_panel(
     a Swedish investor holding the stock. Without it, all tickers must share one
     currency.
 
+    With `drop_unusable`, a ticker Yahoo has no data for, or one that starts more
+    than LATE_START_DAYS after `start`, is left out and listed in `Panel.dropped`
+    instead of stopping the run. Meant for a universe picked today (e.g. current
+    holdings), where recent listings are expected; a universe fixed at the start
+    date should keep the default and fail loudly.
+
     `download` replaces the Yahoo call in tests (see core.prices.fetch.get_instrument).
     """
     if base_currency is not None and base_currency.upper() != "SEK":
         raise PanelError(f"base_currency {base_currency!r}: only SEK is supported (the price store keeps rates into SEK).")
-    series, currencies = {}, {}
+    series, currencies, dropped = {}, {}, {}
     for ticker in tickers:
         try:
             inst = fetch.get_instrument(ticker, start, end, db_path=db_path, download=download)
         except fetch.DataError as exc:
-            raise PanelError(str(exc)) from exc
+            if not drop_unusable:
+                raise PanelError(str(exc)) from exc
+            dropped[ticker] = f"no data ({exc})"
+            continue
         series[ticker] = total_return_index(inst.prices, inst.dividends)
         currencies[ticker] = inst.currency
     late = {t: s.index[0].date() for t, s in series.items()
             if s.index[0] > pd.Timestamp(start) + pd.DateOffset(days=LATE_START_DAYS)}
+    if late and drop_unusable:
+        for t, first in late.items():
+            dropped[t] = f"first price {first}"
+            del series[t], currencies[t]
+        late = {}
+    if not series:
+        raise PanelError(f"No usable tickers left: {dropped}")
     if late:
         raise PanelError(
             f"These tickers have no prices until well after the start ({pd.Timestamp(start).date()}): {late}. "
@@ -162,4 +180,4 @@ def load_panel(
                 series[ticker] = to_base_currency(series[ticker], fx)
     prices, filled, exits = align(series)
     return Panel(prices=prices, filled=filled, currencies=currencies, exits=exits,
-                 base_currency=(base_currency or next(iter(currencies.values()))).upper())
+                 base_currency=(base_currency or next(iter(currencies.values()))).upper(), dropped=dropped)
