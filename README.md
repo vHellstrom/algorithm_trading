@@ -36,7 +36,8 @@ The price code in `core/` is copied from finance_hub (see `core/VENDORED.md`). S
 | `algo/optimize.py` | The models: Ledoit-Wolf covariance, long-only min variance and max Sharpe with a weight cap and an L1 turnover penalty, momentum return estimate, risk parity, Black-Litterman posterior and mean-variance (cvxpy) |
 | `algo/engine.py` | The only place that trades: decisions at the close of t fill at the close of t+1, costs in bps per side, a no-trade band |
 | `algo/metrics.py` | CAGR, volatility, Sharpe, max drawdown, turnover and costs, measured from the first trade |
-| `algo/signals.py` | Monthly IC and top-minus-bottom tests of momentum signals |
+| `algo/signals.py` | Monthly IC and top-minus-bottom tests of momentum and quality signals |
+| `algo/fundamentals.py` | Point-in-time 10-K figures from SEC and the quality scores built on them |
 | `algo/significance.py` | Bootstrap test of each Sharpe gap against a benchmark |
 | `algo/runs.py` | Saves config, git commit, equity, weights and trades per run |
 | `configs/*.yaml` | One file per backtest |
@@ -204,6 +205,32 @@ month end it scores each stock and compares the score with the stock's next-mont
 It tests 12-1 and 6-1 momentum and the 1-month return (short-term reversal), over the
 whole period and before/after `tuning.first_test_year`, plus a by-year table. Set
 other signals with `signal_test: {signals: [[lookback_days, skip_days], ...]}`.
+
+### Quality (US stocks, SEC filings)
+
+`python -m algo fundamentals <config>` downloads each US company's 10-K figures from SEC
+(XBRL company facts, free, back to about 2009) into `data/algo/fundamentals/`. SEC asks
+automated clients to identify themselves, so first set, in PowerShell:
+
+    $env:SEC_USER_AGENT = "Your Name your@email"
+
+After that, `signal` adds quality rows for every stock with figures: a composite and its
+five parts, each ranked across stocks every month (higher = better):
+
+| Part | Measure |
+|---|---|
+| gross_profitability | gross profit / assets (Novy-Marx 2013); none for banks |
+| roa | net income / assets |
+| roe | net income / equity, none when equity is 0 or negative |
+| low_accruals | -(net income - operating cash flow) / assets (Sloan 1996) |
+| low_leverage | -liabilities / assets |
+
+The composite is the average rank over the parts a stock has (at least 3). Each figure is
+used from the day after its 10-K was filed, the first-filed value is kept when a later
+report restates it, and a fiscal year older than 18 months is dropped. Non-US companies
+file no 10-K, so the Nordic names have no quality score; `configs/top30_2014.yaml` is the
+universe to test it on. A delisted company missing from SEC's current ticker list can be
+added with `fundamentals: {cik: {TICKER: 12345}}` in the config.
 
 ## Is a Sharpe gap real? (`algo/significance.py`)
 
