@@ -36,6 +36,7 @@ The price code in `core/` is copied from finance_hub (see `core/VENDORED.md`). S
 | `algo/optimize.py` | The models: Ledoit-Wolf covariance, long-only min variance and max Sharpe with a weight cap and an L1 turnover penalty, momentum return estimate, risk parity, Black-Litterman posterior and mean-variance (cvxpy) |
 | `algo/engine.py` | The only place that trades: decisions at the close of t fill at the close of t+1, costs in bps per side, a no-trade band |
 | `algo/metrics.py` | CAGR, volatility, Sharpe, max drawdown, turnover and costs, measured from the first trade |
+| `algo/signals.py` | Monthly IC and top-minus-bottom tests of momentum signals |
 | `algo/significance.py` | Bootstrap test of each Sharpe gap against a benchmark |
 | `algo/runs.py` | Saves config, git commit, equity, weights and trades per run |
 | `configs/*.yaml` | One file per backtest |
@@ -188,6 +189,21 @@ The report compares, on the test years only:
 plus the parameters chosen for each year and their training Sharpe. Each grid point is
 simulated once over the whole period and the folds slice it, so the 9 + 9 grid for 30
 stocks takes 10 to 15 minutes.
+
+## Does the signal predict anything? (`python -m algo signal <config>`)
+
+Max-Sharpe and Black-Litterman both rest on 12-1 momentum as their return estimate. This
+command tests the signal on its own, with no optimizer or costs in between. At every
+month end it scores each stock and compares the score with the stock's next-month return:
+
+- **mean IC:** the average rank correlation between score and next-month return. 0 means
+  no information; 0.02 to 0.05 is typical for a usable signal in a broad universe.
+- **IC t / spread t:** |t| above about 2 is unlikely to be luck (about 100 months).
+- **top-bottom /yr:** the top third by score minus the bottom third, annualised, before costs.
+
+It tests 12-1 and 6-1 momentum and the 1-month return (short-term reversal), over the
+whole period and before/after `tuning.first_test_year`, plus a by-year table. Set
+other signals with `signal_test: {signals: [[lookback_days, skip_days], ...]}`.
 
 ## Is a Sharpe gap real? (`algo/significance.py`)
 
