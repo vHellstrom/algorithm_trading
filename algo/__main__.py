@@ -3,6 +3,7 @@ Run a backtest from a config file:
 
     python -m algo run configs/min_variance_us10.yaml [--no-save]
     python -m algo tune configs/top30_2014.yaml          (walk-forward tuning, see algo/walkforward.py)
+    python -m algo valuation data/algo/valuation/watchlist.yaml [--backtest]   (see algo/valuation.py)
 
 Fetches missing prices from Yahoo into the shared store, runs the strategy and
 its benchmarks through the same engine from the same first day, prints a
@@ -26,11 +27,13 @@ from algo import (
     runs,
     signals,
     significance,
+    valuation,
     walkforward,
 )
 from algo.data import large_moves, load_panel
 from algo.engine import EngineConfig, run
-from algo.strategies import REGISTRY
+from algo.strategies import REGISTRY, EqualWeight, ValuationBand
+from core.prices import fetch
 
 DISCLAIMER = "Personal research tool, not financial advice."
 
@@ -354,6 +357,109 @@ def rebalance_config(path: Path, progress=None) -> str:
     return "\n".join(lines)
 
 
+def _watchlist(cfg: dict) -> list[tuple[str, str]]:
+    """(ticker, multiple) pairs from `stocks:` (a plain ticker means P/E)."""
+    out = []
+    for item in cfg["stocks"]:
+        if isinstance(item, str):
+            out.append((item, "pe"))
+        else:
+            out.append((item["ticker"], item.get("multiple", "pe")))
+    tickers = [t for t, _ in out]
+    if len(tickers) != len(set(tickers)):
+        raise SystemExit("A ticker is listed twice under stocks.")
+    return out
+
+
+def valuation_config(path: Path, backtest: bool = False, progress=None) -> str:
+    """
+    Where each watchlist stock's multiple sits in its own trailing range, with the
+    implied buy and sell prices; with `backtest`, the band rule against holding the
+    same stocks (algo.valuation, algo.strategies.valuation_band).
+    """
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    settings = valuation.BandSettings.from_config(cfg.get("bands") or {})
+    rows = valuation.read_fundamentals((path.parent / cfg["fundamentals"]).resolve())
+    start, end = cfg["start"], cfg.get("end") or date.today().isoformat()
+    stocks, problems = [], []
+    for ticker, multiple in _watchlist(cfg):
+        try:
+            inst = fetch.get_instrument(ticker, start, end)
+        except fetch.DataError as exc:
+            problems.append(f"  {ticker}: no prices ({exc})")
+            continue
+        mine = rows[rows["ticker"] == ticker]
+        if mine.empty:
+            problems.append(f"  {ticker}: no rows in the EPS file")
+        stocks.append(valuation.stock_bands(ticker, inst.prices, mine, multiple, settings, inst.currency))
+    if not stocks:
+        raise SystemExit("No watchlist stock has prices.")
+    unknown = sorted(set(rows["ticker"]) - {t for t, _ in _watchlist(cfg)})
+    lines = [
+        f"{path.stem}: {len(stocks)} stocks. Each multiple against its own last {settings.window_years:g} years"
+        f" (at least {settings.min_years:g}); cheap below the {settings.buy_below:.0%} percentile, rich above {settings.sell_above:.0%}.",
+        "",
+        valuation.format_status(valuation.status(stocks, settings)),
+        *(["", "Not tracked:", *problems] if problems else []),
+        *([f"In the EPS file but not on the watchlist: {', '.join(unknown)}"] if unknown else []),
+        "",
+        "buy below / sell above = the p20 / p80 multiple times today's TTM EPS (or book value): fixed until the next report,",
+        "so they can be set as price alerts. EPS 1y = TTM EPS against a year earlier. Prices are unadjusted for dividends.",
+    ]
+    if backtest:
+        lines += ["", *_valuation_backtest(cfg, stocks, settings, start, end)]
+    lines += ["", DISCLAIMER]
+    return "\n".join(lines)
+
+
+def _valuation_backtest(cfg: dict, stocks, settings, start, end) -> list[str]:
+    opts = cfg.get("backtest") or {}
+    tickers = [s.ticker for s in stocks]
+    panel = load_panel(tickers, start, end, base_currency=cfg.get("base_currency"),
+                       drop_unusable=bool(opts.get("drop_unusable", True)))
+    kept = [s for s in stocks if s.ticker in panel.prices.columns]
+    prices = panel.prices[[s.ticker for s in kept]]
+    pct = pd.DataFrame({s.ticker: s.table["pct"] for s in kept})
+    pct = pct.reindex(pct.index.union(prices.index)).ffill().reindex(prices.index)
+    states = valuation.hold_states(pct, settings.buy_below, settings.sell_above)
+    has_band = pct.notna().any(axis=1).to_numpy()
+    if not has_band.any() or has_band.argmax() >= len(prices) - 2:
+        return [f"Backtest: no stock has {settings.min_years:g} years of multiples inside {start} to {end}."]
+    engine_cfg, _ = engine_config({**cfg, "universe": list(prices.columns)}, panel)
+    # Both start on the first day any band exists, so the warm-up years count for neither.
+    engine_cfg.first_decision = int(has_band.argmax())
+    hold_days = int(opts.get("benchmark_rebalance_days", 252))
+    band_run = run(prices, ValuationBand(states, core=float(opts.get("core", 0.0))), engine_cfg)
+    hold = run(prices, EqualWeight(rebalance_days=hold_days), engine_cfg)
+    hold.strategy = "hold_all"
+    results = [band_run, hold]
+    table = metrics.compare(results)
+    live = states.iloc[engine_cfg.first_decision:]
+    stats = valuation.trade_stats(live)
+    zones = valuation.zone_returns(kept, panel.prices, settings)
+    return [
+        f"Backtest {prices.index[engine_cfg.first_decision + 1].date()} to {prices.index[-1].date()}, {prices.shape[1]} stocks,"
+        f" each with a 1/{states.shape[1]} sleeve, currency {panel.base_currency}. valuation_band: in below p{settings.buy_below * 100:.0f},"
+        f" out above p{settings.sell_above * 100:.0f} (keeping {float(opts.get('core', 0.0)):.0%} of the sleeve), cash at 0 %."
+        f" hold_all: the same stocks at 1/N, reset every {hold_days} days.",
+        *_dropped_lines({"_dropped": panel.dropped}),
+        "",
+        metrics.format_table(table),
+        *_significance_lines({"significance": {"benchmark": "hold_all", **(cfg.get("significance") or {})}},
+                             {r.strategy: metrics.invested_period(r).pct_change().dropna() for r in results}),
+        "",
+        f"Signals: in the market {stats['time_in_market']:.0%} of stock-days, {stats['entries']} entries,"
+        f" {stats['round_trips']} completed round trips, {stats['avg_days_held']:.0f} trading days held on average."
+        if stats["entries"] else "Signals: no stock was ever cheap enough to buy.",
+        "",
+        "Next 12-month total return by zone (month-end samples, pooled; overlapping, so descriptive only):",
+        (zones.to_string(formatters={"mean": "{:+.1%}".format, "median": "{:+.1%}".format, "vs_own_avg": "{:+.1%}".format})
+         if not zones.empty else "  no samples yet"),
+        "vs_own_avg = minus that stock's own average 12-month return, so a stock that is often cheap and also grew fast isn't counted as evidence.",
+        "Few cycles per stock: read this as a check that the rule behaves sensibly, not as proof of an edge.",
+    ]
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(prog="python -m algo")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -368,6 +474,9 @@ def main(argv=None) -> None:
     p_fund.add_argument("config", type=Path)
     p_reb = sub.add_parser("rebalance", help="compare rebalancing intervals and no-trade bands")
     p_reb.add_argument("config", type=Path)
+    p_val = sub.add_parser("valuation", help="watchlist multiples against their own history, buy/sell prices")
+    p_val.add_argument("config", type=Path)
+    p_val.add_argument("--backtest", action="store_true", help="also test the band rule against holding the stocks")
     args = parser.parse_args(argv)
     if args.command == "run":
         print(run_config(args.config, save=not args.no_save))
@@ -377,6 +486,8 @@ def main(argv=None) -> None:
         print(signal_config(args.config))
     elif args.command == "rebalance":
         print(rebalance_config(args.config, progress=lambda m: print(m, file=sys.stderr, flush=True)))
+    elif args.command == "valuation":
+        print(valuation_config(args.config, backtest=args.backtest))
     elif args.command == "fundamentals":
         print(fundamentals_config(args.config))
 

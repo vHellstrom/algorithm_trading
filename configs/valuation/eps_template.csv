@@ -1,0 +1,15 @@
+# One row per reported period. Lines starting with # are ignored.
+# period_end:  last day of the quarter (or year)
+# report_date: the day the report was published; the figure is used from that day's close
+# eps:         that period's EPS (not year to date), in today's share terms (after splits),
+#              in the currency the stock trades in. Your own adjusted EPS is fine; be consistent.
+# months:      3 for a quarter, 12 for a full year (use 12 to enter older history as annual figures)
+# bvps:        optional book value per share at period end, for `multiple: pb`
+# A restatement is a second row for the same period with a later report_date.
+# The example rows below are made up: delete them.
+ticker,period_end,report_date,eps,months,bvps
+EXAMPLE.ST,2023-12-31,2024-02-08,5.10,12,
+EXAMPLE.ST,2024-03-31,2024-04-25,1.30,3,
+EXAMPLE.ST,2024-06-30,2024-07-18,1.35,3,
+EXAMPLE.ST,2024-09-30,2024-10-24,1.40,3,
+EXAMPLE.ST,2024-12-31,2025-02-06,1.45,3,
