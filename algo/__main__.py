@@ -19,7 +19,15 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
-from algo import fundamentals, metrics, runs, signals, significance, walkforward
+from algo import (
+    fundamentals,
+    metrics,
+    rebalance,
+    runs,
+    signals,
+    significance,
+    walkforward,
+)
 from algo.data import large_moves, load_panel
 from algo.engine import EngineConfig, run
 from algo.strategies import REGISTRY
@@ -300,6 +308,52 @@ def fundamentals_config(path: Path) -> str:
     return "\n".join(lines)
 
 
+def rebalance_config(path: Path, progress=None) -> str:
+    """Each strategy at several rebalancing intervals and no-trade bands (algo.rebalance)."""
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    opts = cfg.get("rebalance_test") or {}
+    end = cfg.get("end") or date.today().isoformat()
+    panel = _load(cfg, cfg["start"], end)
+    universe = cfg["universe"]  # narrowed if drop_unusable left tickers out
+    engine_cfg, trading_cost = engine_config(cfg, panel)
+    configured = cfg.get("strategies") or [cfg["strategy"]]
+    wanted = opts.get("strategies") or ["equal_weight"] + [s["type"] for s in configured]
+    by_type = {s["type"]: s for s in configured}
+    specs = [by_type.get(t, {"type": t}) for t in dict.fromkeys(wanted)]
+    intervals = [int(i) for i in opts.get("intervals", rebalance.DEFAULT_INTERVALS)]
+    bands = [float(b) for b in opts.get("bands", [engine_cfg.band])]
+    lookback = max(build_strategy(s, trading_cost).lookback for s in specs)
+    engine_cfg = walkforward.with_first_decision(engine_cfg, lookback)
+    prices = panel.prices[universe]
+    reference = f"{rebalance.interval_name(min(intervals))}, band {bands[0]:.1%}"
+
+    def build(spec):
+        return build_strategy(spec, trading_cost)
+
+    sections = []
+    for spec in specs:
+        if progress:
+            progress(f"{spec['type']}: {len(intervals) * len(bands)} runs")
+        table, rets = rebalance.compare_intervals(prices, spec, build, engine_cfg, intervals, bands, progress)
+        table = rebalance.with_significance(table, rets, reference)
+        sections += ["", f"{spec['type']} (ref = {reference}):", rebalance.format_table(table)]
+    trading_starts = prices.index[engine_cfg.first_decision + 1]
+    lines = [
+        (f"{path.stem}: {len(universe)} tickers, trading {trading_starts.date()} to {prices.index[-1].date()},"
+         f" cost {trading_cost * 10_000:.1f} bps per side on average, currency {panel.base_currency}."),
+        *_dropped_lines(cfg),
+        *sections,
+        "",
+        "rebalance = how often the strategy sets new targets; band = trade only if a weight is that far from target.",
+        ("costs/yr = trading costs as a share of portfolio value per year. sharpe vs ref and p: paired block bootstrap"
+         " against the ref row (p below 0.05 = unlikely to be luck)."),
+        "Penalised optimizers get holding_days = the interval, so their cost penalty matches how long a decision stands.",
+        "",
+        DISCLAIMER,
+    ]
+    return "\n".join(lines)
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(prog="python -m algo")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -312,6 +366,8 @@ def main(argv=None) -> None:
     p_signal.add_argument("config", type=Path)
     p_fund = sub.add_parser("fundamentals", help="download SEC 10-K figures for a config's universe (set SEC_USER_AGENT)")
     p_fund.add_argument("config", type=Path)
+    p_reb = sub.add_parser("rebalance", help="compare rebalancing intervals and no-trade bands")
+    p_reb.add_argument("config", type=Path)
     args = parser.parse_args(argv)
     if args.command == "run":
         print(run_config(args.config, save=not args.no_save))
@@ -319,6 +375,8 @@ def main(argv=None) -> None:
         print(tune_config(args.config, progress=lambda m: print(m, file=sys.stderr, flush=True)))
     elif args.command == "signal":
         print(signal_config(args.config))
+    elif args.command == "rebalance":
+        print(rebalance_config(args.config, progress=lambda m: print(m, file=sys.stderr, flush=True)))
     elif args.command == "fundamentals":
         print(fundamentals_config(args.config))
 

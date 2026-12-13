@@ -38,6 +38,7 @@ The price code in `core/` is copied from finance_hub (see `core/VENDORED.md`). S
 | `algo/metrics.py` | CAGR, volatility, Sharpe, max drawdown, turnover and costs, measured from the first trade |
 | `algo/signals.py` | Monthly IC and top-minus-bottom tests of momentum and quality signals |
 | `algo/fundamentals.py` | Point-in-time 10-K figures from SEC and the quality scores built on them |
+| `algo/rebalance.py` | Rebalancing intervals and no-trade bands compared on the same strategy |
 | `algo/significance.py` | Bootstrap test of each Sharpe gap against a benchmark |
 | `algo/runs.py` | Saves config, git commit, equity, weights and trades per run |
 | `configs/*.yaml` | One file per backtest |
@@ -175,6 +176,22 @@ listings are expected: with `drop_unusable: true` they are left out and the repo
 them ("Left out (n, ...)"). Keep such a config under `data/` (gitignored) when it lists
 real holdings, and read its results as a comparison between strategies on the same names:
 the names themselves were picked with hindsight.
+
+## How often to rebalance? (`python -m algo rebalance <config>`)
+
+Runs 1/N and each strategy in the config with new targets every 1, 5, 21, 63, 126 and 252
+trading days (daily to yearly), at the config's no-trade band, and reports return, risk,
+turnover, costs per year, trading days per year and the Sharpe gap to the daily run (paired
+bootstrap). Two levers:
+
+- **interval** (`decide_every`): calendar rebalancing.
+- **band**: on a decision day, trade only if some weight is more than the band from target.
+  Daily decisions with a wide band is threshold rebalancing.
+
+Change either with `rebalance_test: {intervals: [...], bands: [...], strategies: [...]}`.
+Strategies with a turnover penalty get `holding_days` = the interval, so the penalty spreads
+the cost over the time a decision actually stands. This makes the penalty lighter for long
+intervals, so monthly max-Sharpe can trade more per decision than daily.
 
 ## Walk-forward tuning
 
