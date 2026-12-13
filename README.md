@@ -37,6 +37,7 @@ The price code in `core/` is copied from finance_hub (see `core/VENDORED.md`). S
 | `algo/engine.py` | The only place that trades: decisions at the close of t fill at the close of t+1, costs in bps per side, a no-trade band |
 | `algo/metrics.py` | CAGR, volatility, Sharpe, max drawdown, turnover and costs, measured from the first trade |
 | `algo/signals.py` | Monthly IC and top-minus-bottom tests of momentum and quality signals |
+| `algo/valuation.py` | Valuation bands for a watchlist: point-in-time TTM EPS from your own CSV, trailing P/E (or P/B) percentile, buy and sell prices |
 | `algo/fundamentals.py` | Point-in-time 10-K figures from SEC and the quality scores built on them |
 | `algo/rebalance.py` | Rebalancing intervals and no-trade bands compared on the same strategy |
 | `algo/significance.py` | Bootstrap test of each Sharpe gap against a benchmark |
@@ -257,6 +258,29 @@ report restates it, and a fiscal year older than 18 months is dropped. Non-US co
 file no 10-K, so the Nordic names have no quality score; `configs/top30_2014.yaml` is the
 universe to test it on. A delisted company missing from SEC's current ticker list can be
 added with `fundamentals: {cik: {TICKER: 12345}}` in the config.
+
+## Valuation bands for a watchlist (`python -m algo valuation <watchlist> [--backtest]`)
+
+Design doc: [Valuation-band alerts for watchlist stocks](https://claude.ai/artifact/1BPY3BfCLTuyD2iiUEeCMr).
+For a few businesses you know, it shows where today's P/E (or P/B) sits in that stock's own
+last five years, and the prices at which it would be cheap (below the 20th percentile) or rich
+(above the 80th). EPS changes only on report days, so those two prices hold until the next
+report and can be set as broker price alerts.
+
+Setup: copy `configs/valuation/watchlist_example.yaml` and `eps_template.csv` to
+`data/algo/valuation/` (kept out of git) and fill in the EPS file: one row per quarter with
+its report date, or full years (`months: 12`) for older history. Each figure counts from its
+report date; a restatement is a new row with a later report date.
+
+- **Trailing band only.** The percentile uses the last `window_years` of daily multiples, never
+  the whole sample, so the backtest can't see the future range.
+- **Value-trap flag.** A cheap reading with TTM EPS down more than 10 % on a year earlier is
+  flagged: the market may be right about falling earnings.
+- **Backtest.** Each stock has a 1/N sleeve: in below p20, out above p80, unchanged in between
+  (hysteresis), idle cash at 0 %. Compared with holding the same stocks at 1/N, with the
+  bootstrap Sharpe test, time in market and round trips, and next-12-month returns by zone.
+  With a handful of stocks and a few cycles each, it checks that the rule behaves, it can't
+  prove an edge.
 
 ## Is a Sharpe gap real? (`algo/significance.py`)
 

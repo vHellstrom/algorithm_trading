@@ -24,8 +24,9 @@ from .black_litterman import BlackLitterman  # noqa: E402
 from .max_sharpe import MaxSharpe  # noqa: E402
 from .min_variance import MinVariance  # noqa: E402
 from .risk_parity import RiskParity  # noqa: E402
+from .valuation_band import ValuationBand  # noqa: E402  (needs signals, so not in REGISTRY)
 
 REGISTRY = {"equal_weight": EqualWeight, "buy_and_hold": BuyAndHold, "min_variance": MinVariance, "max_sharpe": MaxSharpe, "risk_parity": RiskParity,
             "black_litterman": BlackLitterman}
 
-__all__ = ["Strategy", "EqualWeight", "BuyAndHold", "MinVariance", "MaxSharpe", "RiskParity", "BlackLitterman", "REGISTRY"]
+__all__ = ["Strategy", "EqualWeight", "BuyAndHold", "MinVariance", "MaxSharpe", "RiskParity", "BlackLitterman", "ValuationBand", "REGISTRY"]

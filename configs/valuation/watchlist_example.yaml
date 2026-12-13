@@ -1,0 +1,24 @@
+# Valuation-band watchlist: `python -m algo valuation <this file> [--backtest]`
+# Copy this file and eps_template.csv to data/algo/valuation/ (kept out of git) and edit there.
+start: '2012-01-01'            # first price to fetch; the band needs min_years of multiples before it starts
+fundamentals: eps_template.csv # the EPS file, relative to this file
+# base_currency: SEK           # only for the backtest, when the stocks trade in more than one currency
+
+bands:
+  window_years: 5              # trailing window for the percentile
+  min_years: 3                 # no band until this much history
+  buy_below: 0.20              # cheap below this percentile
+  sell_above: 0.80             # rich above this percentile
+  trap_eps_drop: 0.10          # flag a cheap reading when TTM EPS is down more than this vs a year ago
+
+stocks:
+  - NORION.ST                  # P/E by default
+  # - {ticker: SHB-A.ST, multiple: pb}   # P/B needs a bvps column in the EPS file
+
+backtest:
+  core: 0.0                    # share of a sleeve kept while "out" (0 = sell all)
+  benchmark_rebalance_days: 252
+  drop_unusable: true          # leave out stocks whose prices start late, and list them
+
+engine:
+  cost_bps: 10
